@@ -99,14 +99,19 @@ export default function ProductDetailScreen() {
   }
 
   const gallery = displayProduct.gallery ?? data.gallery ?? [];
-  const heroImage = gallery[0] ?? displayProduct.image ?? data.image ?? fallbackImage;
+  const [activeImage, setActiveImage] = useState(() => gallery[0] ?? displayProduct.image ?? data.image ?? fallbackImage);
+
+  useEffect(() => {
+    const initialImage = gallery[0] ?? displayProduct.image ?? data.image ?? fallbackImage;
+    setActiveImage(initialImage);
+  }, [gallery.join(','), displayProduct.image, data.image]);
   const description = stripHtml(displayProduct.short_description) || 'Product description coming soon.';
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.heroWrapper}>
         <ImageBackground
-          source={{ uri: heroImage }}
+          source={{ uri: activeImage }}
           style={[styles.heroImage, { height: imageSize }]}
           imageStyle={{ borderRadius: 32 }}
         />
@@ -116,15 +121,18 @@ export default function ProductDetailScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.thumbnailRow}
           >
-            {gallery.map((imageUrl) => (
-              <Pressable key={imageUrl} onPress={() => {}}>
-                <ImageBackground
-                  source={{ uri: imageUrl }}
-                  style={styles.thumbnailImage}
-                  imageStyle={{ borderRadius: 16 }}
-                />
-              </Pressable>
-            ))}
+            {gallery.map((imageUrl) => {
+              const active = imageUrl === activeImage;
+              return (
+                <Pressable key={imageUrl} onPress={() => setActiveImage(imageUrl)}>
+                  <ImageBackground
+                    source={{ uri: imageUrl }}
+                    style={[styles.thumbnailImage, active && styles.thumbnailActive]}
+                    imageStyle={{ borderRadius: 16 }}
+                  />
+                </Pressable>
+              );
+            })}
           </ScrollView>
         ) : null}
       </View>
@@ -258,6 +266,11 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     marginRight: 8,
+  },
+  thumbnailActive: {
+    borderWidth: 2,
+    borderColor: '#38bdf8',
+    borderRadius: 18,
   },
   heroContent: {
     padding: 24,
