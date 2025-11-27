@@ -1,95 +1,81 @@
-import axios, {
-  AxiosInstance,
-  AxiosRequestConfig,
-  AxiosRequestHeaders,
-} from 'axios';
-import { z } from 'zod';
+import axios, { AxiosInstance, AxiosRequestConfig, AxiosRequestHeaders } from 'axios';
 import { env } from '@/src/config/env';
 import { accessTokenOrNull, isTokenExpired, useAuthStore } from '@/src/state/useAuthStore';
 import { zoeyAuthService } from '@/src/services/zoeyAuthService';
 
-const productCoreSchema = z.object({
-  id: z.union([z.string(), z.number()]).transform((value) => String(value)),
-  name: z.string(),
-  sku: z.string().optional(),
-  price: z.number().optional(),
-  currency: z.string().optional(),
-  image: z.string().url().optional(),
-  short_description: z.string().optional(),
-  in_stock: z.boolean().optional(),
-  type: z.string().optional(),
-  attributes: z.record(z.string()).optional(),
-});
+export type ConfigurableOption = {
+  attributeId?: string;
+  attributeCode?: string;
+  label?: string;
+  values?: Array<{
+    label?: string;
+    valueIndex: number;
+  }>;
+};
 
-const configurableOptionSchema = z.object({
-  attributeId: z.string().optional(),
-  attributeCode: z.string().optional(),
-  label: z.string().optional(),
-  values: z.array(
-    z.object({
-      label: z.string().optional(),
-      valueIndex: z.number(),
-    }),
-  ),
-});
+export type Product = {
+  id: string;
+  sku?: string;
+  name: string;
+  price?: number;
+  currency?: string;
+  image?: string;
+  short_description?: string;
+  in_stock?: boolean;
+  type?: string;
+  attributes?: Record<string, string>;
+  configurableOptions?: ConfigurableOption[];
+  variants?: Product[];
+};
 
-const productSchema = productCoreSchema.extend({
-  configurableOptions: z.array(configurableOptionSchema).optional(),
-  variants: z.array(productCoreSchema).optional(),
-});
+export type Category = {
+  id: string;
+  name: string;
+  description?: string | null;
+  heroImage?: string | null;
+  level?: number;
+  children?: Category[];
+};
 
-const productListSchema = z.object({
-  data: z.array(productSchema),
-  pagination: z
-    .object({
-      current_page: z.number(),
-      total_pages: z.number(),
-      per_page: z.number(),
-      total: z.number(),
-    })
-    .optional(),
-});
+export type OrderItem = {
+  id: string;
+  name: string;
+  quantity?: number;
+};
 
-const categorySchema: z.ZodTypeAny = z.lazy(() =>
-  z.object({
-    id: z.union([z.string(), z.number()]).transform((value) => String(value)),
-    name: z.string(),
-    description: z.string().nullable().optional(),
-    heroImage: z.string().nullable().optional(),
-    level: z.number().optional(),
-    children: z.array(categorySchema).optional(),
-  }),
-);
+export type Order = {
+  id: string;
+  status: string;
+  created_at: string;
+  total?: number;
+  currency?: string;
+  items?: OrderItem[];
+  metadata?: Record<string, unknown>;
+};
 
-const categoryListSchema = z.object({
-  data: z.array(categorySchema),
-});
+export type Pagination = {
+  current_page: number;
+  total_pages: number;
+  per_page: number;
+  total: number;
+};
 
-const orderSchema = z.object({
-  id: z.union([z.string(), z.number()]).transform((value) => String(value)),
-  status: z.string(),
-  created_at: z.string(),
-  total: z.number().optional(),
-  currency: z.string().optional(),
-  items: z
-    .array(
-      z.object({
-        id: z.union([z.string(), z.number()]).transform((value) => String(value)),
-        name: z.string(),
-        quantity: z.number().optional(),
-      }),
-    )
-    .optional(),
-  metadata: z.record(z.string(), z.any()).optional(),
-});
+type ProductsResponse = {
+  data: Product[];
+  pagination?: Pagination;
+};
 
-const orderListSchema = z.object({
-  data: z.array(orderSchema),
-});
+type ProductResponse = {
+  data: Product;
+};
 
-export type Product = z.infer<typeof productSchema>;
-export type Order = z.infer<typeof orderSchema>;
-export type Category = z.infer<typeof categorySchema>;
+type CategoriesResponse = {
+  data: Category[];
+};
+
+type OrdersResponse = {
+  data: Order[];
+};
 
 const API_PREFIX = '/api';
 
@@ -117,8 +103,7 @@ export class ZoeyClient {
         token = hydratedTokens.accessToken;
       }
       if (token) {
-        const headers = (config.headers ??
-          {}) as AxiosRequestHeaders & Record<string, string>;
+        const headers = (config.headers ?? {}) as AxiosRequestHeaders & Record<string, string>;
         headers.Authorization = `Bearer ${token}`;
         config.headers = headers;
       }
@@ -138,49 +123,44 @@ export class ZoeyClient {
     sortField?: string;
     sortDirection?: 'ASC' | 'DESC';
     pageSize?: number;
-  }) {
+  }): Promise<ProductsResponse> {
     const query: Record<string, string> = {};
-    if (params?.page) {
-      query.page = String(params.page);
-    }
-    if (params?.search) {
-      query.search = params.search;
-    }
-    if (params?.categoryId) {
-      query.categoryId = params.categoryId;
-    }
-    if (params?.sortField) {
-      query.sortField = params.sortField;
-    }
-    if (params?.sortDirection) {
-      query.sortDirection = params.sortDirection;
-    }
-    if (params?.pageSize) {
-      query.pageSize = String(params.pageSize);
-    }
-    const data = await this.request<{ data: Product[]; pagination?: { current_page: number; total_pages: number; per_page: number; total: number } }>({
+    if (params?.page) query.page = String(params.page);
+    if (params?.search) query.search = params.search;
+    if (params?.categoryId) query.categoryId = params.categoryId;
+    if (params?.sortField) query.sortField = params.sortField;
+    if (params?.sortDirection) query.sortDirection = params.sortDirection;
+    if (params?.pageSize) query.pageSize = String(params.pageSize);
+    return this.request<ProductsResponse>({
       method: 'GET',
       url: '/products',
       params: query,
     });
-    return productListSchema.parse(data);
   }
 
-  async getProduct(productId: string) {
-    const data = await this.request<{ data: Product }>({
+  async getProduct(productId: string): Promise<Product> {
+    const payload = await this.request<ProductResponse>({
       method: 'GET',
       url: `/products/${productId}`,
     });
-    return productSchema.parse(data.data);
+    return payload.data;
   }
 
-  async listOrders(params?: { status?: string }) {
-    const data = await this.request<{ data: Order[] }>({
+  async listCategories(): Promise<Category[]> {
+    const payload = await this.request<CategoriesResponse>({
+      method: 'GET',
+      url: '/categories',
+    });
+    return payload.data;
+  }
+
+  async listOrders(params?: { status?: string }): Promise<Order[]> {
+    const payload = await this.request<OrdersResponse>({
       method: 'GET',
       url: '/orders',
       params,
     });
-    return orderListSchema.parse({ data: data.data });
+    return payload.data;
   }
 
   async createOrder(payload: unknown) {
@@ -189,14 +169,6 @@ export class ZoeyClient {
       url: '/orders',
       data: payload,
     });
-  }
-
-  async listCategories() {
-    const data = await this.request<{ data: Category[] }>({
-      method: 'GET',
-      url: '/categories',
-    });
-    return categoryListSchema.parse({ data: data.data });
   }
 }
 
