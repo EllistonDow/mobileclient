@@ -358,25 +358,7 @@ app.get('/api/products', async (req: Request, res: Response) => {
     };
     let filterGroup = 0;
     if (categoryId) {
-      const categoryProducts = await callMagento(`/categories/${categoryId}/products`);
-      const skus = Array.isArray(categoryProducts)
-        ? (categoryProducts as Array<{ sku?: string }>)
-            .map((item) => item?.sku)
-            .filter((sku): sku is string => Boolean(sku))
-        : [];
-      if (!skus.length) {
-        return res.json({
-          data: [],
-          pagination: {
-            current_page: page,
-            total_pages: 0,
-            per_page: pageSize,
-            total: 0,
-          },
-        });
-      }
-      const skuChunk = skus.join(',');
-      appendFilter(filterGroup, 0, 'sku', skuChunk, 'in');
+      appendFilter(filterGroup, 0, 'category_id', categoryId, 'eq');
       filterGroup += 1;
     }
     if (search) {
