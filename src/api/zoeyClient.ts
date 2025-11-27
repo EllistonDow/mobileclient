@@ -26,6 +26,7 @@ export type Product = {
   attributes?: Record<string, string>;
   configurableOptions?: ConfigurableOption[];
   variants?: Product[];
+  gallery?: string[];
 };
 
 export type Category = {

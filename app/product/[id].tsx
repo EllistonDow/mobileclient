@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View, Dimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Package, Phone, ShieldCheck, ShoppingBag, Truck } from '@tamagui/lucide-icons';
 import { Button, Card, Paragraph, XStack, YStack } from 'tamagui';
@@ -24,6 +24,7 @@ const InfoCard = ({ title, body, icon: Icon }: { title: string; body: string; ic
     <Paragraph color="#475569" marginTop="$2">{body}</Paragraph>
   </Card>
 );
+const imageSize = Dimensions.get('window').width - 40;
 
 export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -97,22 +98,35 @@ export default function ProductDetailScreen() {
     );
   }
 
-  const heroImage = displayProduct.image ?? data.image ?? fallbackImage;
+  const gallery = displayProduct.gallery ?? data.gallery ?? [];
+  const heroImage = gallery[0] ?? displayProduct.image ?? data.image ?? fallbackImage;
   const description = stripHtml(displayProduct.short_description) || 'Product description coming soon.';
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.heroWrapper}>
-        <ImageBackground source={{ uri: heroImage }} style={styles.heroImage} imageStyle={{ borderBottomLeftRadius: 40, borderBottomRightRadius: 40 }}>
-          <View style={styles.heroOverlay} />
-          <View style={styles.heroContent}>
-            <Paragraph style={styles.heroLabel}>SKU · {displayProduct.sku ?? '—'}</Paragraph>
-            <Text style={styles.heroTitle}>{displayProduct.name}</Text>
-            <Text style={styles.heroPrice}>
-              {displayProduct.currency ?? 'CAD'} {typeof displayProduct.price === 'number' ? displayProduct.price.toFixed(2) : '--'}
-            </Text>
-          </View>
-        </ImageBackground>
+        <ImageBackground
+          source={{ uri: heroImage }}
+          style={[styles.heroImage, { height: imageSize }]}
+          imageStyle={{ borderRadius: 32 }}
+        />
+        {gallery.length > 1 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.thumbnailRow}
+          >
+            {gallery.map((imageUrl) => (
+              <Pressable key={imageUrl} onPress={() => {}}>
+                <ImageBackground
+                  source={{ uri: imageUrl }}
+                  style={styles.thumbnailImage}
+                  imageStyle={{ borderRadius: 16 }}
+                />
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
       </View>
 
       <YStack padding={20} gap="$4">
@@ -228,12 +242,22 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   heroImage: {
-    height: 340,
+    width: '100%',
     justifyContent: 'flex-end',
   },
   heroOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(15,23,42,0.55)',
+  },
+  thumbnailRow: {
+    gap: 12,
+    paddingTop: 12,
+    paddingHorizontal: 4,
+  },
+  thumbnailImage: {
+    width: 80,
+    height: 80,
+    marginRight: 8,
   },
   heroContent: {
     padding: 24,

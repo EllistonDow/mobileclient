@@ -75,9 +75,12 @@ const mockTrackingResponse = {
 };
 
 const mapMagentoProduct = (item: any, options?: { includeAttributes?: boolean }) => {
-  const image = item?.media_gallery_entries?.[0]?.file
-    ? `${magentoBaseUrl}/media/catalog/product${item.media_gallery_entries[0].file}`
-    : undefined;
+  const galleryEntries = Array.isArray(item?.media_gallery_entries) ? item.media_gallery_entries : [];
+  const gallery = galleryEntries
+    .map((entry: any) => entry?.file)
+    .filter((file: unknown): file is string => typeof file === 'string')
+    .map((file: string) => `${magentoBaseUrl}/media/catalog/product${file}`);
+  const image = gallery[0];
   const shortDescription =
     item?.custom_attributes?.find((attr: any) => attr.attribute_code === 'short_description')?.value ?? '';
   const base: Record<string, any> = {
@@ -90,6 +93,7 @@ const mapMagentoProduct = (item: any, options?: { includeAttributes?: boolean })
     short_description: shortDescription,
     in_stock: item?.extension_attributes?.stock_item?.is_in_stock ?? true,
     type: item?.type_id,
+    gallery,
   };
   if (options?.includeAttributes) {
     const attrMap: Record<string, string> = {};
