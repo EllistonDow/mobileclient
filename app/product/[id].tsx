@@ -99,7 +99,7 @@ export default function ProductDetailScreen() {
   }
 
   const gallery = displayProduct.gallery ?? data.gallery ?? [];
-  const [activeImage, setActiveImage] = useState(() => gallery[0] ?? displayProduct.image ?? data.image ?? fallbackImage);
+  const [activeImage, setActiveImage] = useState<string | null>(null);
 
   useEffect(() => {
     const initialImage = gallery[0] ?? displayProduct.image ?? data.image ?? fallbackImage;
@@ -111,7 +111,7 @@ export default function ProductDetailScreen() {
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 120 }}>
       <View style={styles.heroWrapper}>
         <ImageBackground
-          source={{ uri: activeImage }}
+          source={{ uri: activeImage ?? fallbackImage }}
           style={[styles.heroImage, { height: imageSize }]}
           imageStyle={{ borderRadius: 32 }}
         />
