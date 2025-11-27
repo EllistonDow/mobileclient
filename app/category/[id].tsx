@@ -57,13 +57,25 @@ export default function CategoryScreen() {
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerTitle: category?.name ?? 'Category',
-      headerRight: () =>
-        childCategories.length ? (
-          <Pressable onPress={toggleChildren} hitSlop={10} style={styles.headerDropdown}>
-            <ChevronDown color="#0f172a" size={18} style={showChildren ? styles.iconRotate : undefined} />
-          </Pressable>
-        ) : null,
+      headerTitle: () => (
+        <View style={styles.headerTitleRow}>
+          <Text style={styles.headerTitleText}>{category?.name ?? 'Category'}</Text>
+          {childCategories.length ? (
+            <Pressable
+              onPress={toggleChildren}
+              hitSlop={10}
+              style={styles.headerDropdown}
+            >
+              <ChevronDown
+                color="#0f172a"
+                size={18}
+                style={showChildren ? styles.iconRotate : undefined}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      ),
+      headerRight: () => null,
     });
   }, [navigation, category?.name, childCategories.length, showChildren, toggleChildren]);
 
@@ -175,9 +187,19 @@ const styles = StyleSheet.create({
   iconRotate: {
     transform: [{ rotate: '180deg' }],
   },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  headerTitleText: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
   headerDropdown: {
     padding: 6,
-    marginRight: 8,
+    marginRight: 0,
     borderRadius: 999,
   },
   sectionTitle: {
