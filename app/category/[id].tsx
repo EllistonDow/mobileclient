@@ -1,9 +1,10 @@
-import { useMemo, useState, useLayoutEffect, useCallback } from 'react';
+import { useMemo, useState, useLayoutEffect, useCallback, useEffect } from 'react';
 import {
   ActivityIndicator,
   LayoutAnimation,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,12 +12,18 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { Card, Paragraph, YStack } from 'tamagui';
+import { Button, Card, Paragraph, YStack } from 'tamagui';
 import { ChevronDown } from '@tamagui/lucide-icons';
 import { useCategories } from '@/src/features/catalog/hooks/useCategories';
 import type { Category } from '@/src/api/zoeyClient';
 import { useProducts } from '@/src/features/catalog/hooks/useProducts';
 import { ProductCard } from '@/src/features/catalog/components/ProductCard';
+
+const sortOptions = [
+  { label: 'Featured', field: undefined, direction: undefined },
+  { label: 'Price ↑', field: 'price', direction: 'ASC' as const },
+  { label: 'Price ↓', field: 'price', direction: 'DESC' as const },
+];
 
 const findCategory = (nodes: Category[] | undefined, targetId?: string): Category | null => {
   if (!nodes?.length || !targetId) return null;
@@ -37,23 +44,35 @@ export default function CategoryScreen() {
   }
   const { data, isLoading } = useCategories();
   const normalizedId = Array.isArray(id) ? id[0] : id;
-  const { data: productsData, isFetching } = useProducts(
-    normalizedId ? { categoryId: normalizedId } : undefined,
-  );
-  const products = productsData ?? [];
+  const [activeSortIndex, setActiveSortIndex] = useState(0);
   const [showChildren, setShowChildren] = useState(false);
 
   const category = useMemo(
     () => findCategory(data, normalizedId ?? undefined),
     [data, normalizedId],
   );
-
   const childCategories = category?.children ?? [];
+  const sortConfig = sortOptions[activeSortIndex] ?? sortOptions[0];
+  const productQuery = useProducts(
+    normalizedId
+      ? {
+          categoryId: normalizedId,
+          sortField: sortConfig.field,
+          sortDirection: sortConfig.direction,
+        }
+      : undefined,
+  );
+  const products = productQuery.products;
 
   const toggleChildren = useCallback(() => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setShowChildren((prev) => !prev);
   }, []);
+
+  useEffect(() => {
+    setShowChildren(false);
+    setActiveSortIndex(0);
+  }, [normalizedId]);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -100,7 +119,16 @@ export default function CategoryScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 120 }}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={{ paddingBottom: 120 }}
+      refreshControl={
+        <RefreshControl
+          refreshing={productQuery.isFetching && !productQuery.isFetchingNextPage}
+          onRefresh={() => productQuery.refetch()}
+        />
+      }
+    >
       {childCategories.length > 0 && showChildren ? (
         <View style={styles.childContainer}>
           {childCategories.map((child) => (
@@ -115,8 +143,27 @@ export default function CategoryScreen() {
       <YStack padding={24} gap="$4">
         <View style={styles.productsHeader}>
           <Text style={styles.sectionTitle}>{products.length ? `${products.length} SKUs` : 'No SKUs available'}</Text>
-          {isFetching ? <ActivityIndicator color="#0f172a" /> : null}
+          {productQuery.isFetching && !productQuery.isFetchingNextPage ? <ActivityIndicator color="#0f172a" /> : null}
         </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sortRow}
+          style={{ marginBottom: 8 }}
+        >
+          {sortOptions.map((option, index) => {
+            const active = index === activeSortIndex;
+            return (
+              <Pressable
+                key={option.label}
+                style={[styles.sortChip, active && styles.sortChipActive]}
+                onPress={() => setActiveSortIndex(index)}
+              >
+                <Text style={[styles.sortChipText, active && styles.sortChipTextActive]}>{option.label}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
         {products.length ? (
           <View style={styles.productGrid}>
             {products.map((product) => (
@@ -137,6 +184,17 @@ export default function CategoryScreen() {
             </Paragraph>
           </Card>
         )}
+
+        {productQuery.hasNextPage ? (
+          <Button
+            size="$4"
+            onPress={() => productQuery.fetchNextPage()}
+            disabled={productQuery.isFetchingNextPage}
+            theme="blue"
+          >
+            {productQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          </Button>
+        ) : null}
 
         {childCategories.length ? null : (
           <Card bordered borderRadius={24} padding="$4">
@@ -206,6 +264,30 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
     color: '#0f172a',
+  },
+  sortRow: {
+    gap: 12,
+    paddingVertical: 4,
+  },
+  sortChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#cbd5f5',
+    backgroundColor: '#fff',
+    marginRight: 12,
+  },
+  sortChipActive: {
+    backgroundColor: '#0f172a',
+    borderColor: '#0f172a',
+  },
+  sortChipText: {
+    color: '#0f172a',
+    fontWeight: '600',
+  },
+  sortChipTextActive: {
+    color: '#f1f5f9',
   },
   productGrid: {
     flexDirection: 'row',

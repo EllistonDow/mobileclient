@@ -1,0 +1,59 @@
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { zoeyClient } from '@/src/api/zoeyClient';
+
+export const productsKeys = {
+  all: ['products'] as const,
+  list: (filters?: {
+    search?: string;
+    categoryId?: string;
+    sortField?: string;
+    sortDirection?: 'ASC' | 'DESC';
+  }) =>
+    [
+      ...productsKeys.all,
+      filters?.search ?? '',
+      filters?.categoryId ?? '',
+      filters?.sortField ?? '',
+      filters?.sortDirection ?? '',
+    ] as const,
+};
+
+export type ProductFilters = {
+  search?: string;
+  categoryId?: string;
+  sortField?: string;
+  sortDirection?: 'ASC' | 'DESC';
+};
+
+export const useProducts = (filters?: ProductFilters) => {
+  const query = useInfiniteQuery({
+    queryKey: productsKeys.list(filters),
+    initialPageParam: 1,
+    retry: 0,
+    queryFn: async ({ pageParam }) => {
+      try {
+        return await zoeyClient.listProducts({
+          search: filters?.search,
+          categoryId: filters?.categoryId,
+          sortField: filters?.sortField,
+          sortDirection: filters?.sortDirection,
+          page: pageParam,
+        });
+      } catch (error) {
+        console.warn('[products] request failed', error);
+        return { data: [], pagination: undefined };
+      }
+    },
+    getNextPageParam: (lastPage) => {
+      const meta = lastPage.pagination;
+      if (!meta) return undefined;
+      return meta.current_page < meta.total_pages ? meta.current_page + 1 : undefined;
+    },
+  });
+
+  const flattened = query.data ? query.data.pages.flatMap((page) => page.data) : [];
+  return {
+    ...query,
+    products: flattened,
+  };
+};
