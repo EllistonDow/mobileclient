@@ -8,6 +8,7 @@ export const productsKeys = {
     categoryId?: string;
     sortField?: string;
     sortDirection?: 'ASC' | 'DESC';
+    pageSize?: number;
   }) =>
     [
       ...productsKeys.all,
@@ -15,6 +16,7 @@ export const productsKeys = {
       filters?.categoryId ?? '',
       filters?.sortField ?? '',
       filters?.sortDirection ?? '',
+      filters?.pageSize ?? '',
     ] as const,
 };
 
@@ -23,6 +25,7 @@ export type ProductFilters = {
   categoryId?: string;
   sortField?: string;
   sortDirection?: 'ASC' | 'DESC';
+  pageSize?: number;
 };
 
 export const useProducts = (filters?: ProductFilters) => {
@@ -37,6 +40,7 @@ export const useProducts = (filters?: ProductFilters) => {
           categoryId: filters?.categoryId,
           sortField: filters?.sortField,
           sortDirection: filters?.sortDirection,
+          pageSize: filters?.pageSize,
           page: pageParam,
         });
       } catch (error) {

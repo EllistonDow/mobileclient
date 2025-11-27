@@ -18,12 +18,8 @@ import { useCategories } from '@/src/features/catalog/hooks/useCategories';
 import type { Category } from '@/src/api/zoeyClient';
 import { useProducts } from '@/src/features/catalog/hooks/useProducts';
 import { ProductCard } from '@/src/features/catalog/components/ProductCard';
-
-const sortOptions = [
-  { label: 'Featured', field: undefined, direction: undefined },
-  { label: 'Price ↑', field: 'price', direction: 'ASC' as const },
-  { label: 'Price ↓', field: 'price', direction: 'DESC' as const },
-];
+import { defaultSortOptions } from '@/src/features/catalog/constants/sortOptions';
+import { SortChips } from '@/src/features/catalog/components/SortChips';
 
 const findCategory = (nodes: Category[] | undefined, targetId?: string): Category | null => {
   if (!nodes?.length || !targetId) return null;
@@ -52,13 +48,14 @@ export default function CategoryScreen() {
     [data, normalizedId],
   );
   const childCategories = category?.children ?? [];
-  const sortConfig = sortOptions[activeSortIndex] ?? sortOptions[0];
+  const sortConfig = defaultSortOptions[activeSortIndex] ?? defaultSortOptions[0];
   const productQuery = useProducts(
     normalizedId
       ? {
           categoryId: normalizedId,
           sortField: sortConfig.field,
           sortDirection: sortConfig.direction,
+          pageSize: 24,
         }
       : undefined,
   );
@@ -145,25 +142,12 @@ export default function CategoryScreen() {
           <Text style={styles.sectionTitle}>{products.length ? `${products.length} SKUs` : 'No SKUs available'}</Text>
           {productQuery.isFetching && !productQuery.isFetchingNextPage ? <ActivityIndicator color="#0f172a" /> : null}
         </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.sortRow}
+        <SortChips
+          options={defaultSortOptions}
+          activeIndex={activeSortIndex}
+          onChange={setActiveSortIndex}
           style={{ marginBottom: 8 }}
-        >
-          {sortOptions.map((option, index) => {
-            const active = index === activeSortIndex;
-            return (
-              <Pressable
-                key={option.label}
-                style={[styles.sortChip, active && styles.sortChipActive]}
-                onPress={() => setActiveSortIndex(index)}
-              >
-                <Text style={[styles.sortChipText, active && styles.sortChipTextActive]}>{option.label}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        />
         {products.length ? (
           <View style={styles.productGrid}>
             {products.map((product) => (
@@ -268,30 +252,6 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '700',
     color: '#0f172a',
-  },
-  sortRow: {
-    gap: 12,
-    paddingVertical: 4,
-  },
-  sortChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#cbd5f5',
-    backgroundColor: '#fff',
-    marginRight: 12,
-  },
-  sortChipActive: {
-    backgroundColor: '#0f172a',
-    borderColor: '#0f172a',
-  },
-  sortChipText: {
-    color: '#0f172a',
-    fontWeight: '600',
-  },
-  sortChipTextActive: {
-    color: '#f1f5f9',
   },
   productGrid: {
     flexDirection: 'row',

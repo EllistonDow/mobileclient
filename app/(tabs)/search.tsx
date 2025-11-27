@@ -1,15 +1,27 @@
 import { useMemo, useState } from 'react';
 import { Search as SearchIcon } from '@tamagui/lucide-icons';
-import { FlatList, RefreshControl } from 'react-native';
+import { ActivityIndicator, FlatList, RefreshControl, View } from 'react-native';
 import { Button, Card, H2, Input, Paragraph, XStack, YStack } from 'tamagui';
 import { useRouter } from 'expo-router';
 import { useProducts } from '@/src/features/catalog/hooks/useProducts';
 import { ProductCard } from '@/src/features/catalog/components/ProductCard';
+import { defaultSortOptions } from '@/src/features/catalog/constants/sortOptions';
+import { SortChips } from '@/src/features/catalog/components/SortChips';
 
 export default function SearchScreen() {
   const router = useRouter();
   const [value, setValue] = useState('');
-  const filters = useMemo(() => ({ search: value.trim() || undefined }), [value]);
+  const [sortIndex, setSortIndex] = useState(0);
+  const sortConfig = defaultSortOptions[sortIndex] ?? defaultSortOptions[0];
+  const filters = useMemo(
+    () => ({
+      search: value.trim() || undefined,
+      sortField: sortConfig.field,
+      sortDirection: sortConfig.direction,
+      pageSize: 24,
+    }),
+    [value, sortConfig.field, sortConfig.direction],
+  );
   const {
     products,
     isFetching,
@@ -44,6 +56,7 @@ export default function SearchScreen() {
           Search
         </Button>
       </XStack>
+      <SortChips options={defaultSortOptions} activeIndex={sortIndex} onChange={setSortIndex} />
       <FlatList
         style={{ flex: 1 }}
         data={products}
@@ -55,6 +68,21 @@ export default function SearchScreen() {
         renderItem={({ item }) => (
           <ProductCard product={item} onPress={() => router.push(`/product/${item.id}`)} />
         )}
+        ListEmptyComponent={
+          isFetching ? (
+            <View style={{ paddingVertical: 60, alignItems: 'center' }}>
+              <ActivityIndicator size="large" color="#0f172a" />
+            </View>
+          ) : (
+            <Card bordered elevate size="$4">
+              <Card.Header>
+                <Paragraph color="$gray10">
+                  {value ? 'No products found. Try a different keyword.' : 'Start a search above to see live products.'}
+                </Paragraph>
+              </Card.Header>
+            </Card>
+          )
+        }
         ListFooterComponent={
           hasNextPage ? (
             <Button
@@ -65,15 +93,6 @@ export default function SearchScreen() {
               {isFetchingNextPage ? 'Loading…' : 'Load more'}
             </Button>
           ) : null
-        }
-        ListEmptyComponent={
-          <Card bordered elevate size="$4">
-            <Card.Header>
-              <Paragraph color="$gray10">
-                {value ? 'No products found. Try a different keyword.' : 'Start a search above to see live products.'}
-              </Paragraph>
-            </Card.Header>
-          </Card>
         }
       />
     </YStack>
