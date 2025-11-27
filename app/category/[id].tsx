@@ -176,11 +176,15 @@ export default function CategoryScreen() {
               </View>
             ))}
           </View>
+        ) : productQuery.isFetching ? (
+          <View style={styles.loadingWrap}>
+            <ActivityIndicator size="large" color="#0f172a" />
+          </View>
         ) : (
           <Card bordered borderRadius={24} padding="$4">
-            <Paragraph fontWeight="700">No products yet</Paragraph>
+            <Paragraph fontWeight="700">No products found</Paragraph>
             <Paragraph color="$gray10" marginTop="$2">
-              We couldn’t load items for this category. Try refreshing or exploring a different menu.
+              Try another filter or browse other collections.
             </Paragraph>
           </Card>
         )}
@@ -296,5 +300,10 @@ const styles = StyleSheet.create({
   },
   productItem: {
     width: '48%',
+  },
+  loadingWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
   },
 });
