@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, Compass, Grid3x3, Home, Search, ShoppingBag, User } from '@tamagui/lucide-icons';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { useCartStore } from '@/src/state/useCartStore';
+import { useAuthStore } from '@/src/state/useAuthStore';
 
 const TAB_CONFIG = [
   { name: 'home', label: 'Home', Icon: Home },
@@ -38,12 +39,13 @@ const TopNav = () => {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const itemCount = useCartStore((state) => state.items.reduce((sum, line) => sum + line.quantity, 0));
+  const customer = useAuthStore((state) => state.customer);
   return (
     <View style={[styles.topNavContainer, { paddingTop: insets.top + 12 }] }>
       <View style={styles.topNavSide}>
         <Pressable style={styles.topButton} onPress={() => router.push('/account' as never)}>
           <User color="#0f172a" size={20} />
-          <Text style={styles.topButtonText}>Account</Text>
+          <Text style={styles.topButtonText}>{customer ? customer.firstname ?? customer.email : 'Account'}</Text>
         </Pressable>
       </View>
       <Text style={styles.logoText}>NTCA</Text>

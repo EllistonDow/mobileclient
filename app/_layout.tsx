@@ -9,6 +9,7 @@ import { QueryProvider } from '@/src/providers/QueryProvider';
 
 import config from '../tamagui.config';
 import { useColorScheme } from '@/components/useColorScheme';
+import { useAuthStore } from '@/src/state/useAuthStore';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -28,6 +29,9 @@ export default function RootLayout() {
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
     ...FontAwesome.font,
   });
+  useEffect(() => {
+    useAuthStore.getState().hydrate();
+  }, []);
 
   // Expo Router uses Error Boundaries to catch errors in the navigation tree.
   useEffect(() => {

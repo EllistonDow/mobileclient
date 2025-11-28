@@ -270,6 +270,58 @@ app.get('/health', (_req: Request, res: Response) => {
   res.json({ ok: true, timestamp: new Date().toISOString() });
 });
 
+app.post('/auth/login', async (req: Request, res: Response) => {
+  const { username, password } = req.body ?? {};
+  if (!username || !password) {
+    return respondError(res, 400, 'username and password are required');
+  }
+  if (!magentoBaseUrl) {
+    return respondError(res, 500, 'Magento base URL missing');
+  }
+  try {
+    const response = await fetch(`${magentoBaseUrl}/rest/V1/integration/customer/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await response.json();
+    if (!response.ok || typeof data !== 'string') {
+      return respondError(res, response.status, 'Magento login failed', data);
+    }
+    return res.json({ token: data });
+  } catch (error) {
+    console.error('[auth] login failed', error);
+    return respondError(res, 502, 'Login failed', error);
+  }
+});
+
+app.get('/auth/profile', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization ?? '';
+  const [, token] = authHeader.split(' ');
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  if (!magentoBaseUrl) {
+    return respondError(res, 500, 'Magento base URL missing');
+  }
+  try {
+    const response = await fetch(`${magentoBaseUrl}/rest/V1/customers/me`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      return respondError(res, response.status, 'Profile fetch failed', data);
+    }
+    return res.json({ customer: data });
+  } catch (error) {
+    console.error('[auth] profile failed', error);
+    return respondError(res, 502, 'Profile failed', error);
+  }
+});
+
 if (process.env.NODE_ENV !== 'production') {
   app.get('/debug/attribute/:code', async (req: Request, res: Response) => {
     try {

@@ -1,5 +1,6 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { activeSite } from '@/src/sites/config';
+import { useAuthStore } from '@/src/state/useAuthStore';
 
 export type ConfigurableOption = {
   attributeId?: string;
@@ -85,6 +86,14 @@ export class MagentoClient {
   constructor() {
     this.client = axios.create({
       baseURL: baseUrl,
+    });
+    this.client.interceptors.request.use((config) => {
+      const token = useAuthStore.getState().token;
+      if (token) {
+        config.headers = config.headers ?? {};
+        config.headers.Authorization = `Bearer ${token}`;
+      }
+      return config;
     });
   }
 
