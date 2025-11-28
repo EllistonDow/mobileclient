@@ -1,7 +1,5 @@
-import axios, { AxiosInstance, AxiosRequestConfig, AxiosRequestHeaders } from 'axios';
-import { env } from '@/src/config/env';
-import { accessTokenOrNull, isTokenExpired, useAuthStore } from '@/src/state/useAuthStore';
-import { zoeyAuthService } from '@/src/services/zoeyAuthService';
+import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
+import { activeSite } from '@/src/sites/config';
 
 export type ConfigurableOption = {
   attributeId?: string;
@@ -79,36 +77,14 @@ type OrdersResponse = {
 };
 
 const API_PREFIX = '/api';
+const baseUrl = activeSite.proxyUrl.replace(/\/$/, '');
 
-export class ZoeyClient {
+export class MagentoClient {
   private client: AxiosInstance;
 
   constructor() {
     this.client = axios.create({
-      baseURL: `${env.zoeyBaseUrl}${API_PREFIX}`,
-    });
-
-    this.client.interceptors.request.use(async (config) => {
-      let token = accessTokenOrNull();
-      const { tokens, setTokens } = useAuthStore.getState();
-      if (isTokenExpired(tokens) && tokens?.refreshToken) {
-        const refreshed = await zoeyAuthService.refreshToken(tokens.refreshToken);
-        const hydratedTokens = {
-          accessToken: refreshed.access_token,
-          refreshToken: refreshed.refresh_token ?? tokens.refreshToken,
-          expiresAt: refreshed.expires_in,
-          tokenType: refreshed.token_type,
-          scope: refreshed.scope,
-        };
-        await setTokens(hydratedTokens);
-        token = hydratedTokens.accessToken;
-      }
-      if (token) {
-        const headers = (config.headers ?? {}) as AxiosRequestHeaders & Record<string, string>;
-        headers.Authorization = `Bearer ${token}`;
-        config.headers = headers;
-      }
-      return config;
+      baseURL: baseUrl,
     });
   }
 
@@ -132,9 +108,10 @@ export class ZoeyClient {
     if (params?.sortField) query.sortField = params.sortField;
     if (params?.sortDirection) query.sortDirection = params.sortDirection;
     if (params?.pageSize) query.pageSize = String(params.pageSize);
+
     return this.request<ProductsResponse>({
       method: 'GET',
-      url: '/products',
+      url: `${API_PREFIX}/products`,
       params: query,
     });
   }
@@ -142,7 +119,7 @@ export class ZoeyClient {
   async getProduct(productId: string): Promise<Product> {
     const payload = await this.request<ProductResponse>({
       method: 'GET',
-      url: `/products/${productId}`,
+      url: `${API_PREFIX}/products/${encodeURIComponent(productId)}`,
     });
     return payload.data;
   }
@@ -150,7 +127,7 @@ export class ZoeyClient {
   async listCategories(): Promise<Category[]> {
     const payload = await this.request<CategoriesResponse>({
       method: 'GET',
-      url: '/categories',
+      url: `${API_PREFIX}/categories`,
     });
     return payload.data;
   }
@@ -158,19 +135,11 @@ export class ZoeyClient {
   async listOrders(params?: { status?: string }): Promise<Order[]> {
     const payload = await this.request<OrdersResponse>({
       method: 'GET',
-      url: '/orders',
+      url: `${API_PREFIX}/orders`,
       params,
     });
     return payload.data;
   }
-
-  async createOrder(payload: unknown) {
-    return this.request({
-      method: 'POST',
-      url: '/orders',
-      data: payload,
-    });
-  }
 }
 
-export const zoeyClient = new ZoeyClient();
+export const magentoClient = new MagentoClient();

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { zoeyClient } from '@/src/api/zoeyClient';
+import { magentoClient } from '@/src/api/magentoClient';
 import { sampleCategories } from '@/src/mocks/sampleData';
 
 export const categoriesKeys = {
@@ -12,7 +12,7 @@ export const useCategories = () =>
     retry: 0,
     queryFn: async () => {
       try {
-        const payload = await zoeyClient.listCategories();
+        const payload = await magentoClient.listCategories();
         return payload;
       } catch (error) {
         console.warn('[categories] falling back to mock data', error);

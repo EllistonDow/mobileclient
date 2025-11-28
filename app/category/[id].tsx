@@ -15,7 +15,7 @@ import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Button, Card, Paragraph, YStack } from 'tamagui';
 import { ChevronDown } from '@tamagui/lucide-icons';
 import { useCategories } from '@/src/features/catalog/hooks/useCategories';
-import type { Category } from '@/src/api/zoeyClient';
+import type { Category } from '@/src/api/magentoClient';
 import { useProducts } from '@/src/features/catalog/hooks/useProducts';
 import { ProductCard } from '@/src/features/catalog/components/ProductCard';
 import { defaultSortOptions } from '@/src/features/catalog/constants/sortOptions';
@@ -110,7 +110,7 @@ export default function CategoryScreen() {
         <Paragraph color="$gray10" textAlign="center">
           We couldn’t find a category for that link. Browse the catalog to continue.
         </Paragraph>
-        <Button onPress={() => router.push('/shop')}>Back to shop</Button>
+        <Button onPress={() => router.push('/(tabs)/menu' as never)}>Back to shop</Button>
       </YStack>
     );
   }

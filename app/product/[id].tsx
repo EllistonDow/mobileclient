@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View, Dimensions } from 'react-native';
+import { ActivityIndicator, Alert, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Package, Phone, ShieldCheck, ShoppingBag, Truck } from '@tamagui/lucide-icons';
 import { Button, Card, Paragraph, XStack, YStack } from 'tamagui';
@@ -24,11 +24,11 @@ const InfoCard = ({ title, body, icon: Icon }: { title: string; body: string; ic
     <Paragraph color="#475569" marginTop="$2">{body}</Paragraph>
   </Card>
 );
-const imageSize = Dimensions.get('window').width - 40;
-
 export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const imageSize = Math.max(240, width - 40);
   const productId = useMemo(() => (Array.isArray(id) ? id[0] : id), [id]);
   const { data, isLoading, isError, error, refetch, isFetching } = useProduct(productId ?? '');
   const addToCart = useCartStore((state) => state.addToCart);
@@ -73,6 +73,13 @@ export default function ProductDetailScreen() {
   }, [configurableOptions, variants, selectedOptions]);
 
   const displayProduct = activeVariant ?? data;
+  const gallery = displayProduct?.gallery ?? data?.gallery ?? [];
+  const [activeImage, setActiveImage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const initialImage = gallery[0] ?? displayProduct?.image ?? data?.image ?? fallbackImage;
+    setActiveImage(initialImage);
+  }, [gallery, displayProduct?.image, data?.image]);
 
   if (isLoading || isFetching) {
     return (
@@ -97,14 +104,6 @@ export default function ProductDetailScreen() {
       </YStack>
     );
   }
-
-  const gallery = displayProduct.gallery ?? data.gallery ?? [];
-  const [activeImage, setActiveImage] = useState<string | null>(null);
-
-  useEffect(() => {
-    const initialImage = gallery[0] ?? displayProduct.image ?? data.image ?? fallbackImage;
-    setActiveImage(initialImage);
-  }, [gallery.join(','), displayProduct.image, data.image]);
   const description = stripHtml(displayProduct.short_description) || 'Product description coming soon.';
 
   return (
@@ -181,12 +180,12 @@ export default function ProductDetailScreen() {
               onPress={() => {
                 addToCart(displayProduct, 1);
                 Alert.alert('Added to cart', 'Review your cart before checkout.');
-                router.push('/cart');
+                router.push('/cart' as never);
               }}
             >
               Add to cart
             </Button>
-            <Button size="$5" variant="outlined" onPress={() => router.push('/search')}>
+            <Button size="$5" variant="outlined" onPress={() => router.push('/(tabs)/search' as never)}>
               Continue shopping
             </Button>
           </XStack>
@@ -228,10 +227,10 @@ export default function ProductDetailScreen() {
             Connect with our wholesale team to secure stock, kitted sets, or training crates tailored to your studio build.
           </Paragraph>
           <XStack gap="$2" marginTop="$3">
-            <Button size="$4" onPress={() => router.push('/account')}>
+            <Button size="$4" onPress={() => router.push('/account' as never)}>
               Contact support
             </Button>
-            <Button size="$4" variant="outlined" onPress={() => router.push('/search')}>
+            <Button size="$4" variant="outlined" onPress={() => router.push('/(tabs)/search' as never)}>
               Browse more
             </Button>
           </XStack>

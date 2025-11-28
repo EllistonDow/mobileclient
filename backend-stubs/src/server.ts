@@ -37,14 +37,6 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 
 const PORT = Number(process.env.PORT) || 8787;
 
-const mockTokenResponse = () => ({
-  access_token: 'mock-access-token',
-  refresh_token: 'mock-refresh-token',
-  token_type: 'Bearer',
-  expires_in: 3600,
-  scope: 'read_products read_orders',
-  mock: true,
-});
 
 type CategoryNode = {
   id: string;
@@ -72,6 +64,38 @@ const mockTrackingResponse = {
       country: 'US',
     },
   ],
+};
+
+const attributeOptionCache = new Map<string, { map: Map<number, string>; code?: string }>();
+
+const getAttributeMeta = async (
+  attributeId?: string,
+): Promise<{ map: Map<number, string>; code?: string }> => {
+  if (!attributeId) {
+    return { map: new Map() };
+  }
+  const existing = attributeOptionCache.get(attributeId);
+  if (existing) return existing;
+  try {
+    const payload = await callMagento(`/products/attributes/${encodeURIComponent(attributeId)}`);
+    const map = new Map<number, string>();
+    if (Array.isArray(payload?.options)) {
+      payload.options.forEach((opt: any) => {
+        const value = Number(opt.value);
+        if (Number.isFinite(value) && opt.label) {
+          map.set(value, opt.label as string);
+        }
+      });
+    }
+    const entry = { map, code: payload?.attribute_code as string | undefined };
+    attributeOptionCache.set(attributeId, entry);
+    return entry;
+  } catch (error) {
+    console.warn('[magento] attribute meta failed', attributeId, error);
+    const entry = { map: new Map<number, string>() };
+    attributeOptionCache.set(attributeId, entry);
+    return entry;
+  }
 };
 
 const mapMagentoProduct = (item: any, options?: { includeAttributes?: boolean }) => {
@@ -107,7 +131,7 @@ const mapMagentoProduct = (item: any, options?: { includeAttributes?: boolean })
   return base;
 };
 
-const fetchProductsByIds = async (entityIds: Array<string | number>) => {
+const fetchProductsByIds = async (entityIds: Array<string | number>): Promise<any[]> => {
   if (!entityIds.length) return [];
   const params = new URLSearchParams();
   params.append('searchCriteria[filterGroups][0][filters][0][field]', 'entity_id');
@@ -128,7 +152,7 @@ const mapCategoryNode = (node: any): CategoryNode | null => {
   const children = Array.isArray(node.children_data)
     ? node.children_data
         .map(mapCategoryNode)
-        .filter((child): child is CategoryNode => Boolean(child))
+        .filter((child: CategoryNode | null): child is CategoryNode => Boolean(child))
     : [];
   return {
     id: node.id.toString(),
@@ -211,7 +235,7 @@ const toSignatureData = (entries: Array<[string, string]>) => {
   return data;
 };
 
-const callMagento = async (endpoint: string, query?: QueryParams) => {
+const callMagento = async (endpoint: string, query?: QueryParams): Promise<any> => {
   if (!magentoOAuth || !magentoToken || !magentoBaseUrl) {
     throw new Error('Magento credentials missing');
   }
@@ -222,8 +246,11 @@ const callMagento = async (endpoint: string, query?: QueryParams) => {
     method: 'GET',
     data: toSignatureData(queryEntries),
   };
-  const headers = magentoOAuth.toHeader(magentoOAuth.authorize(requestData, magentoToken));
-  headers.Accept = 'application/json';
+  const signedHeaders = magentoOAuth.toHeader(magentoOAuth.authorize(requestData, magentoToken));
+  const headers: Record<string, string> = {
+    ...signedHeaders,
+    Accept: 'application/json',
+  };
   const url = new URL(baseUrl);
   queryEntries.forEach(([key, value]) => {
     url.searchParams.append(key, value);
@@ -232,7 +259,7 @@ const callMagento = async (endpoint: string, query?: QueryParams) => {
     method: 'GET',
     headers,
   });
-  const payload = await response.json();
+  const payload: any = await response.json();
   if (!response.ok) {
     throw new Error(`Magento error: ${JSON.stringify(payload)}`);
   }
@@ -243,52 +270,17 @@ app.get('/health', (_req: Request, res: Response) => {
   res.json({ ok: true, timestamp: new Date().toISOString() });
 });
 
-app.post('/zoey/token', async (req: Request, res: Response) => {
-  const grantType = req.body.grant_type;
-  const tokenUrl = process.env.ZOEY_TOKEN_URL ?? `${process.env.ZOEY_BASE_URL}/oauth/token`;
-  const clientId = process.env.ZOEY_CLIENT_ID;
-  const clientSecret = process.env.ZOEY_CLIENT_SECRET;
-  const redirectUri = req.body.redirect_uri ?? process.env.ZOEY_REDIRECT_URI;
-
-  if (!clientId || !clientSecret || !tokenUrl) {
-    console.warn('[broker] Missing secrets, returning mock token');
-    return res.status(200).json(mockTokenResponse());
-  }
-
-  const params = new URLSearchParams({
-    grant_type: grantType,
-    client_id: clientId,
-    client_secret: clientSecret,
-  });
-
-  if (grantType === 'authorization_code') {
-    params.append('code', req.body.code ?? '');
-    params.append('code_verifier', req.body.code_verifier ?? '');
-    params.append('redirect_uri', redirectUri ?? '');
-  } else if (grantType === 'refresh_token') {
-    params.append('refresh_token', req.body.refresh_token ?? '');
-  } else if (grantType === 'client_credentials') {
-    params.append('scope', req.body.scope ?? 'read_products read_orders');
-  } else {
-    return respondError(res, 400, 'Unsupported grant_type');
-  }
-
-  try {
-    const response = await fetch(tokenUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params.toString(),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      return respondError(res, response.status, 'Zoey token exchange failed', data);
+if (process.env.NODE_ENV !== 'production') {
+  app.get('/debug/attribute/:code', async (req: Request, res: Response) => {
+    try {
+      const payload = await callMagento(`/products/attributes/${encodeURIComponent(req.params.code)}`);
+      res.json(payload);
+    } catch (error) {
+      console.error('[debug attribute] failed', error);
+      respondError(res, 500, 'attribute fetch failed', error);
     }
-    return res.json(data);
-  } catch (error) {
-    console.error('[broker] token exchange failed', error);
-    return respondError(res, 502, 'Token exchange failed');
-  }
-});
+  });
+}
 
 app.get('/shipstation/track', async (req: Request, res: Response) => {
   const { trackingNumber, labelId } = req.query as { trackingNumber?: string; labelId?: string };
@@ -419,15 +411,32 @@ app.get('/api/products/:id', async (req: Request, res: Response) => {
       return respondError(res, 404, 'Product not found');
     }
     const detail = mapMagentoProduct(product, { includeAttributes: true });
-    const configurableOptions = (product.extension_attributes?.configurable_product_options ?? []).map(
-      (option: any) => ({
-        attributeId: option.attribute_id?.toString() ?? option.id?.toString() ?? '',
-        attributeCode: option.attribute_code ?? option.label?.toLowerCase() ?? '',
-        label: option.label,
-        values: (option.values ?? []).map((value: any) => ({
-          label: value.label,
-          valueIndex: Number(value.value_index ?? value.value),
-        })),
+    const rawOptions = product.extension_attributes?.configurable_product_options ?? [];
+    const configurableOptions = await Promise.all(
+      rawOptions.map(async (option: any) => {
+        const attributeId = option.attribute_id?.toString();
+        const meta = await getAttributeMeta(attributeId);
+        const attributeCode = option.attribute_code ?? meta.code;
+        const labelMap = meta.map;
+        return {
+          attributeId: option.attribute_id?.toString() ?? option.id?.toString() ?? '',
+          attributeCode,
+          label: option.label,
+          values: (option.values ?? []).map((value: any) => {
+            const index = Number(value.value_index ?? value.value);
+            const fallbackLabel =
+              value.label ??
+              value.extension_attributes?.label ??
+              labelMap.get(index) ??
+              value.value_index?.toString() ??
+              value.value?.toString() ??
+              '';
+            return {
+              label: fallbackLabel,
+              valueIndex: index,
+            };
+          }),
+        };
       }),
     );
 

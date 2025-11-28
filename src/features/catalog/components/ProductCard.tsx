@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Card, Image, Paragraph, SizableText, YStack } from 'tamagui';
-import type { Product } from '@/src/api/zoeyClient';
+import type { Product } from '@/src/api/magentoClient';
 
 type Props = {
   product: Product;
@@ -55,7 +55,7 @@ export const ProductCard = memo(({ product, onPress, variant = 'default' }: Prop
         <Paragraph color={isCompact ? '#94a3b8' : '$gray10'} numberOfLines={2}>
           {product.short_description
             ? product.short_description.replace(/<[^>]+>/g, '').trim()
-            : 'Add a catchy description via the Zoey CMS.'}
+            : 'Add short copy in the Magento description field.'}
         </Paragraph>
         <SizableText size="$6" fontWeight="700" color={isCompact ? '#38bdf8' : undefined}>
           {product.currency ?? 'USD'} {product.price?.toFixed(2) ?? '--'}

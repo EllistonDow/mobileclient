@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Search as SearchIcon } from '@tamagui/lucide-icons';
 import { ActivityIndicator, FlatList, RefreshControl, View } from 'react-native';
 import { Button, Card, H2, Input, Paragraph, XStack, YStack } from 'tamagui';
@@ -11,16 +11,17 @@ import { SortChips } from '@/src/features/catalog/components/SortChips';
 export default function SearchScreen() {
   const router = useRouter();
   const [value, setValue] = useState('');
+  const [debouncedValue, setDebouncedValue] = useState('');
   const [sortIndex, setSortIndex] = useState(0);
   const sortConfig = defaultSortOptions[sortIndex] ?? defaultSortOptions[0];
   const filters = useMemo(
     () => ({
-      search: value.trim() || undefined,
+      search: debouncedValue.trim() || undefined,
       sortField: sortConfig.field,
       sortDirection: sortConfig.direction,
       pageSize: 24,
     }),
-    [value, sortConfig.field, sortConfig.direction],
+    [debouncedValue, sortConfig.field, sortConfig.direction],
   );
   const {
     products,
@@ -30,6 +31,11 @@ export default function SearchScreen() {
     hasNextPage,
     isFetchingNextPage,
   } = useProducts(filters);
+
+  useEffect(() => {
+    const handle = setTimeout(() => setDebouncedValue(value), 400);
+    return () => clearTimeout(handle);
+  }, [value]);
 
   return (
     <YStack flex={1} padding={24} gap="$4">
@@ -46,14 +52,8 @@ export default function SearchScreen() {
           returnKeyType="search"
           onSubmitEditing={() => refetch()}
         />
-        <Button
-          size="$3"
-          theme="blue"
-          iconAfter={SearchIcon}
-          onPress={() => refetch()}
-          marginVertical={6}
-        >
-          Search
+        <Button size="$3" theme="blue" iconAfter={SearchIcon} onPress={() => refetch()} marginVertical={6}>
+          搜索
         </Button>
       </XStack>
       <SortChips options={defaultSortOptions} activeIndex={sortIndex} onChange={setSortIndex} />
@@ -65,6 +65,12 @@ export default function SearchScreen() {
         numColumns={2}
         contentContainerStyle={{ gap: 16, paddingBottom: 48 }}
         refreshControl={<RefreshControl refreshing={isFetching && !isFetchingNextPage} onRefresh={refetch} />}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage) {
+            fetchNextPage();
+          }
+        }}
+        onEndReachedThreshold={0.4}
         renderItem={({ item }) => (
           <ProductCard product={item} onPress={() => router.push(`/product/${item.id}`)} />
         )}
@@ -77,21 +83,17 @@ export default function SearchScreen() {
             <Card bordered elevate size="$4">
               <Card.Header>
                 <Paragraph color="$gray10">
-                  {value ? 'No products found. Try a different keyword.' : 'Start a search above to see live products.'}
+                  {value ? '没有匹配的 SKU，请尝试其它关键词。' : '输入关键词开始搜索库存。'}
                 </Paragraph>
               </Card.Header>
             </Card>
           )
         }
         ListFooterComponent={
-          hasNextPage ? (
-            <Button
-              marginTop="$3"
-              disabled={isFetchingNextPage}
-              onPress={() => fetchNextPage()}
-            >
-              {isFetchingNextPage ? 'Loading…' : 'Load more'}
-            </Button>
+          isFetchingNextPage ? (
+            <View style={{ paddingVertical: 24 }}>
+              <ActivityIndicator size="small" color="#0f172a" />
+            </View>
           ) : null
         }
       />

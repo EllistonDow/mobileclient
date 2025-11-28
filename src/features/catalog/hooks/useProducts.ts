@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { zoeyClient } from '@/src/api/zoeyClient';
+import { magentoClient } from '@/src/api/magentoClient';
 
 export const productsKeys = {
   all: ['products'] as const,
@@ -35,7 +35,7 @@ export const useProducts = (filters?: ProductFilters) => {
     retry: 0,
     queryFn: async ({ pageParam }) => {
       try {
-        return await zoeyClient.listProducts({
+        return await magentoClient.listProducts({
           search: filters?.search,
           categoryId: filters?.categoryId,
           sortField: filters?.sortField,
