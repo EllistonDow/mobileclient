@@ -1,9 +1,21 @@
 import { create } from 'zustand';
 import type { Product } from '@/src/api/magentoClient';
 
+type ConfigurableSelection = {
+  optionId: string;
+  optionValue: number;
+};
+
 export type CartLine = {
   product: Product;
   quantity: number;
+  parentSku?: string;
+  configurableSelections?: ConfigurableSelection[];
+};
+
+type AddToCartOptions = {
+  parentSku?: string;
+  configurableSelections?: ConfigurableSelection[];
 };
 
 type CouponRule = {
@@ -26,7 +38,7 @@ type CouponResult = {
 type CartStore = {
   items: CartLine[];
   coupon: AppliedCoupon | null;
-  addToCart: (product: Product, quantity?: number) => void;
+  addToCart: (product: Product, quantity?: number, options?: AddToCartOptions) => void;
   removeFromCart: (productId: string) => void;
   setQuantity: (productId: string, quantity: number) => void;
   clearCart: () => void;
@@ -62,7 +74,7 @@ const normalizeCode = (code: string) => code.trim().toUpperCase();
 export const useCartStore = create<CartStore>((set, get) => ({
   items: [],
   coupon: null,
-  addToCart: (product, quantity = 1) =>
+  addToCart: (product, quantity = 1, options) =>
     set((state) => {
       const existing = state.items.find((line) => line.product.id === product.id);
       if (existing) {
@@ -75,7 +87,15 @@ export const useCartStore = create<CartStore>((set, get) => ({
         };
       }
       return {
-        items: [...state.items, { product, quantity }],
+        items: [
+          ...state.items,
+          {
+            product,
+            quantity,
+            parentSku: options?.parentSku,
+            configurableSelections: options?.configurableSelections,
+          },
+        ],
       };
     }),
   removeFromCart: (productId) =>

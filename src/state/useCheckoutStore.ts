@@ -16,13 +16,13 @@ type CheckoutStore = {
   step: CheckoutStep;
   shippingAddress: AccountAddress | null;
   shippingMethod: ShippingMethod | null;
-  paymentMethod: 'checkmo' | 'credit_card';
+  paymentMethod: string;
   notes: string;
-  
+
   setStep: (step: CheckoutStep) => void;
   setShippingAddress: (address: AccountAddress) => void;
   setShippingMethod: (method: ShippingMethod) => void;
-  setPaymentMethod: (method: 'checkmo' | 'credit_card') => void;
+  setPaymentMethod: (method: string) => void;
   setNotes: (notes: string) => void;
   
   nextStep: () => void;

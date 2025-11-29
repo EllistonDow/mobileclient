@@ -36,4 +36,15 @@ describe('useCartStore', () => {
     useCartStore.getState().clearCart();
     expect(useCartStore.getState().items).toHaveLength(0);
   });
+
+  it('stores configurable selections metadata', () => {
+    const product = makeProduct({ id: 'variant-1', sku: 'variant-1' });
+    useCartStore.getState().addToCart(product, 1, {
+      parentSku: 'parent-1',
+      configurableSelections: [{ optionId: '93', optionValue: 12 }],
+    });
+    const line = useCartStore.getState().items[0];
+    expect(line?.parentSku).toBe('parent-1');
+    expect(line?.configurableSelections).toEqual([{ optionId: '93', optionValue: 12 }]);
+  });
 });

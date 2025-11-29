@@ -55,6 +55,8 @@ type DemoOrderLine = {
   price: number;
   currency: string;
   image?: string;
+  parentSku?: string;
+  configurableSelections?: Array<{ optionId: string; optionValue: number }>;
 };
 
 type DemoCustomer = {
@@ -253,6 +255,25 @@ const normalizeOrderPayload = (payload: any): DemoOrderLine[] => {
         price,
         currency: typeof item.currency === 'string' ? item.currency : 'CAD',
         image: typeof item.image === 'string' ? item.image : undefined,
+        parentSku: typeof item.parentSku === 'string' ? item.parentSku : undefined,
+        configurableSelections: Array.isArray(item.configurableSelections)
+          ? item.configurableSelections
+              .map((selection: any) => {
+                if (!selection || typeof selection.optionId !== 'string') {
+                  return null;
+                }
+                const valueNumber = Number(selection.optionValue);
+                if (!Number.isFinite(valueNumber)) {
+                  return null;
+                }
+                return { optionId: selection.optionId, optionValue: valueNumber };
+              })
+              .filter(
+                (
+                  entry: { optionId: string; optionValue: number } | null,
+                ): entry is { optionId: string; optionValue: number } => Boolean(entry),
+              )
+          : undefined,
       } satisfies DemoOrderLine;
     })
     .filter((line: DemoOrderLine | null): line is DemoOrderLine => Boolean(line));
@@ -381,19 +402,30 @@ const createCustomerCart = async (token: string): Promise<number | string> =>
   magentoCustomerRequest('/carts/mine', token, { method: 'POST' }) as Promise<number | string>;
 
 const addItemToCart = async (token: string, quoteId: number | string, line: DemoOrderLine) => {
-  const sku = line.sku ?? line.productId;
+  const sku = line.parentSku ?? line.sku ?? line.productId;
   if (!sku) {
     throw new Error('Item SKU missing');
   }
+  const payload: Record<string, any> = {
+    cartItem: {
+      quote_id: quoteId,
+      sku,
+      qty: line.quantity,
+    },
+  };
+  if (Array.isArray(line.configurableSelections) && line.configurableSelections.length) {
+    payload.cartItem.product_option = {
+      extension_attributes: {
+        configurable_item_options: line.configurableSelections.map((selection) => ({
+          option_id: selection.optionId,
+          option_value: String(selection.optionValue),
+        })),
+      },
+    };
+  }
   await magentoCustomerRequest('/carts/mine/items', token, {
     method: 'POST',
-    body: JSON.stringify({
-      cartItem: {
-        quote_id: quoteId,
-        sku,
-        qty: line.quantity,
-      },
-    }),
+    body: JSON.stringify(payload),
   });
 };
 
@@ -421,12 +453,15 @@ const setShippingInformation = async (
 const placeMagentoOrder = async (
   token: string,
   billingAddress: Record<string, unknown>,
-  payment?: { method?: string },
+  payment?: Record<string, unknown>,
 ): Promise<number | string> =>
   magentoCustomerRequest('/carts/mine/payment-information', token, {
     method: 'POST',
     body: JSON.stringify({
-      paymentMethod: { method: payment?.method ?? defaultPaymentMethod },
+      paymentMethod:
+        payment && Object.keys(payment).length
+          ? payment
+          : { method: defaultPaymentMethod },
       billing_address: billingAddress,
     }),
   }) as Promise<number | string>;
@@ -1064,6 +1099,33 @@ app.post('/checkout/shipping-methods', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[checkout] shipping methods failed', error);
     return respondError(res, 502, 'Shipping methods failed', error);
+  }
+});
+
+app.post('/checkout/payment-methods', async (req: Request, res: Response) => {
+  const lines = normalizeOrderPayload(req.body);
+  if (!lines.length) {
+    return respondError(res, 400, 'At least one line item is required');
+  }
+  if (useDemoOrders) {
+    return res.json({
+      methods: [
+        { code: 'stripe_payments', title: 'Pay with Card' },
+        { code: 'checkmo', title: 'Check / Money Order' },
+      ],
+    });
+  }
+  const token = getBearerToken(req);
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  try {
+    await syncCartItems(token, lines);
+    const methods = await magentoCustomerRequest('/carts/mine/payment-methods', token);
+    return res.json({ methods: Array.isArray(methods) ? methods : [] });
+  } catch (error) {
+    console.error('[checkout] payment methods failed', error);
+    return respondError(res, 502, 'Payment methods failed', error);
   }
 });
 

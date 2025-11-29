@@ -67,6 +67,8 @@ export type CreateOrderPayload = {
     price: number;
     currency?: string;
     image?: string;
+    parentSku?: string;
+    configurableSelections?: Array<{ optionId: string; optionValue: number }>;
   }>;
   customer?: {
     id?: number;
@@ -76,7 +78,10 @@ export type CreateOrderPayload = {
   shipping?: CheckoutAddressInput;
   billing?: CheckoutAddressInput;
   shippingMethod?: CheckoutShippingMethodInput;
-  paymentMethod?: { method?: string };
+  paymentMethod?: {
+    method: string;
+    additional_data?: Record<string, unknown>;
+  };
   couponCode?: string;
   notes?: string;
 };
@@ -108,6 +113,16 @@ export type CheckoutShippingEstimatePayload = {
   items: CreateOrderPayload['items'];
   shippingAddressId?: number;
   shippingAddress?: AccountAddress;
+};
+
+export type PaymentMethodQuote = {
+  code: string;
+  title?: string;
+  description?: string;
+};
+
+export type CheckoutPaymentMethodPayload = {
+  items: CreateOrderPayload['items'];
 };
 
 export type ShipmentTracking = {
@@ -288,6 +303,15 @@ export class MagentoClient {
     const response = await this.request<{ methods: ShippingMethodQuote[] }>({
       method: 'POST',
       url: '/checkout/shipping-methods',
+      data: payload,
+    });
+    return response.methods ?? [];
+  }
+
+  async getPaymentMethods(payload: CheckoutPaymentMethodPayload): Promise<PaymentMethodQuote[]> {
+    const response = await this.request<{ methods: PaymentMethodQuote[] }>({
+      method: 'POST',
+      url: '/checkout/payment-methods',
       data: payload,
     });
     return response.methods ?? [];

@@ -195,7 +195,26 @@ export default function ProductDetailScreen() {
     if (!displayProduct) {
       return;
     }
-    addToCart(displayProduct, quantity);
+    const configurableSelections = configurableOptions
+      .map((option) => {
+        if (!option.attributeId || !option.attributeCode) {
+          return null;
+        }
+        const valueIndex = selectedOptions[option.attributeCode];
+        if (valueIndex === undefined) {
+          return null;
+        }
+        return {
+          optionId: option.attributeId,
+          optionValue: valueIndex,
+        };
+      })
+      .filter((entry): entry is { optionId: string; optionValue: number } => Boolean(entry));
+    const parentSku = data?.sku ?? displayProduct.sku ?? displayProduct.id;
+    addToCart(displayProduct, quantity, {
+      parentSku,
+      configurableSelections: configurableSelections.length ? configurableSelections : undefined,
+    });
     
     // Reset after 2 seconds
     setTimeout(() => {

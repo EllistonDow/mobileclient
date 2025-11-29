@@ -1,19 +1,28 @@
-import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, ActivityIndicator } from 'react-native';
 import { Button, Card, Paragraph, XStack, YStack } from 'tamagui';
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight } from '@tamagui/lucide-icons';
+import { loadStripe } from '@stripe/stripe-js';
 import { useCartStore } from '@/src/state/useCartStore';
 import { useAuthStore } from '@/src/state/useAuthStore';
 import { useCheckoutStore } from '@/src/state/useCheckoutStore';
 import { useAccountAddresses } from '@/src/features/account/hooks/useAccountAddresses';
 import { useShippingMethods } from '@/src/features/checkout/hooks/useShippingMethods';
+import { usePaymentMethods } from '@/src/features/checkout/hooks/usePaymentMethods';
 import { AddressSelector } from '@/src/features/checkout/components/AddressSelector';
 import { ShippingMethodSelector } from '@/src/features/checkout/components/ShippingMethodSelector';
 import { CheckoutStepIndicator } from '@/src/features/checkout/components/CheckoutStepIndicator';
 import { magentoClient, type CreateOrderPayload } from '@/src/api/magentoClient';
 import { orderKeys } from '@/src/features/orders/hooks/useOrders';
+import { StripeCardForm, StripeElementsWrapper, type StripeHelpers } from '@/src/features/checkout/components/StripeCardForm';
+
+const formatRegion = (region?: string | { region?: string; region_code?: string | null }) => {
+  if (!region) return '';
+  if (typeof region === 'string') return region;
+  return region.region ?? region.region_code ?? '';
+};
 
 export default function CheckoutScreen() {
   const router = useRouter();
@@ -26,11 +35,9 @@ export default function CheckoutScreen() {
     shippingAddress,
     shippingMethod,
     paymentMethod,
-    notes,
     setShippingAddress,
     setShippingMethod,
     setPaymentMethod,
-    setNotes,
     nextStep,
     previousStep,
     reset,
@@ -41,6 +48,22 @@ export default function CheckoutScreen() {
     isLoading: shippingMethodsLoading,
     refetch: refetchShippingMethods,
   } = useShippingMethods({ address: shippingAddress, items });
+  const { data: paymentMethods = [], isLoading: paymentMethodsLoading } = usePaymentMethods({ items });
+
+  const stripePublishableKey = process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY;
+  const stripePromise = useMemo(() => (stripePublishableKey ? loadStripe(stripePublishableKey) : null), [stripePublishableKey]);
+  const [stripeHelpers, setStripeHelpers] = useState<StripeHelpers | null>(null);
+  const [stripeError, setStripeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (shippingAddress || !addresses.length) {
+      return;
+    }
+    const preferred = addresses.find((addr) => addr.default_shipping) ?? addresses[0];
+    if (preferred) {
+      setShippingAddress(preferred);
+    }
+  }, [addresses, shippingAddress, setShippingAddress]);
 
   useEffect(() => {
     if (!shippingMethods.length) {
@@ -52,6 +75,17 @@ export default function CheckoutScreen() {
     }
   }, [shippingMethods, shippingMethod, setShippingMethod]);
 
+  useEffect(() => {
+    if (!paymentMethods.length) {
+      return;
+    }
+    if (!paymentMethod || !paymentMethods.find((method) => method.code === paymentMethod)) {
+      setPaymentMethod(paymentMethods[0]?.code ?? 'checkmo');
+    }
+    setStripeError(null);
+    setStripeHelpers(null);
+  }, [paymentMethods, paymentMethod, setPaymentMethod]);
+
   // Calculate totals
   const subtotal = useMemo(
     () =>
@@ -61,6 +95,8 @@ export default function CheckoutScreen() {
   const currency = items[0]?.product.currency ?? 'CAD';
   const shippingCost = shippingMethod?.price ?? 0;
   const total = subtotal + shippingCost;
+  const selectedPayment = paymentMethods.find((method) => method.code === paymentMethod) ?? null;
+  const isStripeSelected = Boolean(selectedPayment?.code?.startsWith('stripe'));
 
   // Handle checkout
   const checkoutMutation = useMutation({
@@ -88,7 +124,29 @@ export default function CheckoutScreen() {
     },
   });
 
-  const handlePlaceOrder = () => {
+  const preparePaymentPayload = async (): Promise<CreateOrderPayload['paymentMethod'] | undefined> => {
+    if (!selectedPayment) {
+      return undefined;
+    }
+    if (selectedPayment.code.startsWith('stripe')) {
+      if (!stripePromise) {
+        throw new Error('Stripe configuration missing.');
+      }
+      if (!stripeHelpers) {
+        throw new Error('Please enter your card details.');
+      }
+      const tokenId = await stripeHelpers.createToken();
+      return {
+        method: selectedPayment.code,
+        additional_data: {
+          cc_stripejs_token: tokenId,
+        },
+      };
+    }
+    return { method: selectedPayment.code };
+  };
+
+  const handlePlaceOrder = async () => {
     if (!shippingAddress || !shippingMethod) {
       Alert.alert('Missing information', 'Please complete all checkout steps.');
       return;
@@ -100,6 +158,17 @@ export default function CheckoutScreen() {
           address: shippingAddress,
         }
       : undefined;
+    let paymentPayload: CreateOrderPayload['paymentMethod'] | undefined;
+    try {
+      paymentPayload = await preparePaymentPayload();
+      setStripeError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to process payment information.';
+      setStripeError(message);
+      Alert.alert('Payment error', message);
+      return;
+    }
+
     const payload: CreateOrderPayload = {
       items: items.map((line) => ({
         productId: line.product.id,
@@ -109,6 +178,8 @@ export default function CheckoutScreen() {
         price: line.product.price ?? 0,
         currency: line.product.currency ?? currency,
         image: line.product.image,
+        parentSku: line.parentSku,
+        configurableSelections: line.configurableSelections,
       })),
       customer: customer
         ? {
@@ -126,9 +197,8 @@ export default function CheckoutScreen() {
             label: shippingMethod.label,
           }
         : undefined,
-      paymentMethod: { method: paymentMethod },
+      paymentMethod: paymentPayload,
       couponCode: coupon?.code,
-      notes: notes?.trim() ? notes.trim() : undefined,
     };
     checkoutMutation.mutate(payload);
   };
@@ -157,199 +227,163 @@ export default function CheckoutScreen() {
       case 'shipping':
         return (
           <YStack gap="$3">
-            <Paragraph size="$5" fontWeight="600">
-              Select Shipping Address
-            </Paragraph>
-            <AddressSelector
-              addresses={addresses}
-              selectedId={shippingAddress?.id}
-              onSelect={setShippingAddress}
-              loading={addressesLoading}
-            />
+            <View style={styles.stepHeader}>
+              <Paragraph style={styles.stepTitle}>Shipping Address</Paragraph>
+              <Paragraph style={styles.stepSubtitle}>
+                Choose where we should deliver your order.
+              </Paragraph>
+            </View>
+            <Card style={styles.sectionCard}>
+              <AddressSelector
+                addresses={addresses}
+                selectedId={shippingAddress?.id}
+                onSelect={setShippingAddress}
+                loading={addressesLoading}
+              />
+            </Card>
           </YStack>
         );
 
       case 'method':
         return (
           <YStack gap="$3">
-            <Paragraph size="$5" fontWeight="600">
-              Select Shipping Method
-            </Paragraph>
-            {!shippingAddress ? (
-              <Card borderRadius={16} padding="$4" backgroundColor="#fff7ed">
-                <Paragraph color="#ea580c">
-                  Please choose a shipping address first.
-                </Paragraph>
-              </Card>
-            ) : (
-              <ShippingMethodSelector
-                methods={shippingMethods}
-                selectedId={shippingMethod?.id}
-                onSelect={setShippingMethod}
-                loading={shippingMethodsLoading}
-                onRetry={() => refetchShippingMethods()}
-              />
-            )}
+            <View style={styles.stepHeader}>
+              <Paragraph style={styles.stepTitle}>Delivery Speed</Paragraph>
+              <Paragraph style={styles.stepSubtitle}>
+                Live rates from your selected address.
+              </Paragraph>
+            </View>
+            <Card style={styles.sectionCard}>
+              {!shippingAddress ? (
+                <Paragraph color="#ea580c">Select an address to see shipping methods.</Paragraph>
+              ) : (
+                <ShippingMethodSelector
+                  methods={shippingMethods}
+                  selectedId={shippingMethod?.id}
+                  onSelect={setShippingMethod}
+                  loading={shippingMethodsLoading}
+                  onRetry={() => refetchShippingMethods()}
+                />
+              )}
+            </Card>
           </YStack>
         );
 
       case 'payment':
         return (
           <YStack gap="$3">
-            <Paragraph size="$5" fontWeight="600">
-              Payment Method
-            </Paragraph>
-            <Card
-              borderRadius={16}
-              padding="$4"
-              borderColor={paymentMethod === 'checkmo' ? '#0ea5e9' : '#e2e8f0'}
-              backgroundColor={paymentMethod === 'checkmo' ? '#f0f9ff' : '#fff'}
-              borderWidth={2}
-              pressStyle={{ opacity: 0.8 }}
-              onPress={() => setPaymentMethod('checkmo')}
-            >
-              <XStack justifyContent="space-between" alignItems="center">
-                <YStack>
-                  <Text style={styles.paymentLabel}>Check / Money Order</Text>
-                  <Paragraph color="#64748b" size="$3">
-                    Payment accepted upon delivery
-                  </Paragraph>
+            <View style={styles.stepHeader}>
+              <Paragraph style={styles.stepTitle}>Payment & Notes</Paragraph>
+              <Paragraph style={styles.stepSubtitle}>Select a payment option and provide any instructions.</Paragraph>
+            </View>
+            <Card style={styles.sectionCard}>
+              {paymentMethodsLoading ? (
+                <ActivityIndicator color="#0ea5e9" />
+              ) : paymentMethods.length ? (
+                <YStack gap="$2">
+                  {paymentMethods.map((method) => {
+                    const active = paymentMethod === method.code;
+                    return (
+                      <Pressable
+                        key={method.code}
+                        style={[styles.paymentMethodRow, active && styles.paymentMethodRowActive]}
+                        onPress={() => setPaymentMethod(method.code)}
+                      >
+                        <YStack flex={1}>
+                          <Text style={styles.paymentLabel}>{method.title ?? method.code}</Text>
+                          {method.description ? (
+                            <Paragraph style={styles.paymentDescription}>{method.description}</Paragraph>
+                          ) : null}
+                        </YStack>
+                        <View style={[styles.radio, active && styles.radioSelected]}>
+                          {active && <View style={styles.radioDot} />}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
                 </YStack>
-                <View
-                  style={[
-                    styles.radio,
-                    paymentMethod === 'checkmo' && styles.radioSelected,
-                  ]}
-                >
-                  {paymentMethod === 'checkmo' && <View style={styles.radioDot} />}
-                </View>
-              </XStack>
+              ) : (
+                <Paragraph color="#ea580c">No payment methods available.</Paragraph>
+              )}
             </Card>
-
-            <YStack gap="$2">
-              <Paragraph size="$3" fontWeight="600">
-                Order Notes (Optional)
-              </Paragraph>
-              <TextInput
-                style={styles.notesInput}
-                placeholder="Add any special instructions..."
-                value={notes}
-                onChangeText={setNotes}
-                multiline
-                numberOfLines={4}
-                placeholderTextColor="#cbd5e1"
-              />
-            </YStack>
+            {isStripeSelected ? (
+              stripePromise ? (
+                <Card style={styles.sectionCard}>
+                  <Paragraph style={styles.paymentLabel}>Card Details</Paragraph>
+                  <StripeElementsWrapper stripePromise={stripePromise}>
+                    <StripeCardForm onReady={(helpers) => setStripeHelpers(helpers)} />
+                  </StripeElementsWrapper>
+                  {stripeError ? <Paragraph style={styles.errorText}>{stripeError}</Paragraph> : null}
+                </Card>
+              ) : (
+                <Card style={styles.sectionCard}>
+                  <Paragraph color="#ea580c">Stripe is not configured. Please contact support.</Paragraph>
+                </Card>
+              )
+            ) : null}
           </YStack>
         );
 
       case 'review':
         return (
           <ScrollView scrollEnabled={false}>
-            <YStack gap="$4">
-              <YStack gap="$3">
-                <Paragraph size="$5" fontWeight="600">
-                  Shipping Address
-                </Paragraph>
-                {shippingAddress && (
-                  <Card borderRadius={16} padding="$3" backgroundColor="#f8fafc">
-                    <Text style={styles.reviewLabel}>
-                      {shippingAddress.firstname} {shippingAddress.lastname}
-                    </Text>
-                    <Paragraph size="$3" color="#64748b">
-                      {shippingAddress.street?.[0]}
-                    </Paragraph>
-                    <Paragraph size="$3" color="#64748b">
-                      {shippingAddress.city}, {shippingAddress.region}{' '}
-                      {shippingAddress.postcode}
-                    </Paragraph>
-                  </Card>
-                )}
-              </YStack>
-
-              <YStack gap="$3">
-                <Paragraph size="$5" fontWeight="600">
-                  Shipping Method
-                </Paragraph>
-                {shippingMethod && (
-                  <Card borderRadius={16} padding="$3" backgroundColor="#f8fafc">
-                    <XStack justifyContent="space-between">
-                      <Text style={styles.reviewLabel}>{shippingMethod.label}</Text>
-                      <Text style={styles.reviewValue}>
-                        ${shippingMethod.price.toFixed(2)}
+            <YStack gap="$3">
+              <View style={styles.stepHeader}>
+                <Paragraph style={styles.stepTitle}>Review & Confirm</Paragraph>
+                <Paragraph style={styles.stepSubtitle}>Double-check every detail before placing your order.</Paragraph>
+              </View>
+              {shippingAddress && (
+                <Card style={styles.reviewCard}>
+                  <Paragraph style={styles.reviewLabel}>Ship to</Paragraph>
+                  <Paragraph style={styles.reviewValue}>{shippingAddress.firstname} {shippingAddress.lastname}</Paragraph>
+                  <Paragraph style={styles.reviewBody}>{shippingAddress.street?.[0]}</Paragraph>
+                  <Paragraph style={styles.reviewBody}>
+                    {shippingAddress.city}, {formatRegion(shippingAddress.region)} {shippingAddress.postcode}
+                  </Paragraph>
+                </Card>
+              )}
+              {shippingMethod && (
+                <Card style={styles.reviewCard}>
+                  <Paragraph style={styles.reviewLabel}>Delivery</Paragraph>
+                  <XStack justifyContent="space-between" alignItems="center">
+                    <Paragraph style={styles.reviewValue}>{shippingMethod.label}</Paragraph>
+                    <Text style={styles.reviewValue}>${shippingMethod.price.toFixed(2)}</Text>
+                  </XStack>
+                </Card>
+              )}
+              <Card style={styles.reviewCard}>
+                <Paragraph style={styles.reviewLabel}>Items</Paragraph>
+                <View style={styles.detailDivider} />
+                <YStack gap="$2">
+              {items.map((line) => (
+                <XStack key={line.product.id} justifyContent="space-between" alignItems="center">
+                  <YStack flex={1}>
+                    <Text style={styles.reviewItemName}>{line.product.name}</Text>
+                        <Paragraph size="$2" color="#64748b">
+                          {currency} {line.product.price?.toFixed(2)} × {line.quantity}
+                        </Paragraph>
+                      </YStack>
+                      <Text style={styles.reviewItemPrice}>
+                        {currency} {((line.product.price ?? 0) * line.quantity).toFixed(2)}
                       </Text>
                     </XStack>
-                  </Card>
-                )}
-              </YStack>
-
-              <YStack gap="$3">
-                <Paragraph size="$5" fontWeight="600">
-                  Order Items ({items.length})
-                </Paragraph>
-                <YStack gap="$2">
-                  {items.map((line) => (
-                    <Card
-                      key={line.product.id}
-                      borderRadius={12}
-                      padding="$2"
-                      backgroundColor="#f8fafc"
-                    >
-                      <XStack justifyContent="space-between">
-                        <YStack flex={1}>
-                          <Text style={styles.reviewItemName}>
-                            {line.product.name}
-                          </Text>
-                          <Paragraph size="$2" color="#64748b">
-                            {currency} {line.product.price?.toFixed(2)} x{' '}
-                            {line.quantity}
-                          </Paragraph>
-                        </YStack>
-                        <Text style={styles.reviewItemPrice}>
-                          {currency}{' '}
-                          {((line.product.price ?? 0) * line.quantity).toFixed(2)}
-                        </Text>
-                      </XStack>
-                    </Card>
                   ))}
                 </YStack>
-              </YStack>
-
-              {notes && (
-                <YStack gap="$3">
-                  <Paragraph size="$5" fontWeight="600">
-                    Order Notes
-                  </Paragraph>
-                  <Card borderRadius={16} padding="$3" backgroundColor="#f8fafc">
-                    <Paragraph size="$3">{notes}</Paragraph>
-                  </Card>
-                </YStack>
-              )}
-
-              <Card borderRadius={16} padding="$4" backgroundColor="#f0f9ff">
-                <YStack gap="$3">
+              </Card>
+              <Card style={styles.totalCard}>
+                <YStack gap="$2">
                   <XStack justifyContent="space-between">
                     <Paragraph color="#64748b">Subtotal</Paragraph>
-                    <Text style={styles.totalValue}>
-                      {currency} {subtotal.toFixed(2)}
-                    </Text>
+                    <Text style={styles.totalValue}>{currency} {subtotal.toFixed(2)}</Text>
                   </XStack>
                   <XStack justifyContent="space-between">
                     <Paragraph color="#64748b">Shipping</Paragraph>
-                    <Text style={styles.totalValue}>
-                      {currency} {shippingCost.toFixed(2)}
-                    </Text>
+                    <Text style={styles.totalValue}>{currency} {shippingCost.toFixed(2)}</Text>
                   </XStack>
-                  <XStack
-                    justifyContent="space-between"
-                    borderTopWidth={1}
-                    borderTopColor="#0ea5e9"
-                    paddingTop="$3"
-                  >
-                    <Paragraph fontWeight="700">Total</Paragraph>
-                    <Text style={styles.totalValue}>
-                      {currency} {total.toFixed(2)}
-                    </Text>
+                  <View style={styles.detailDivider} />
+                  <XStack justifyContent="space-between" alignItems="center">
+                    <Paragraph style={styles.grandTotalLabel}>Estimated Total</Paragraph>
+                    <Text style={styles.grandTotalValue}>{currency} {total.toFixed(2)}</Text>
                   </XStack>
                 </YStack>
               </Card>
@@ -363,7 +397,7 @@ export default function CheckoutScreen() {
   };
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <KeyboardAvoidingView behavior="padding" style={styles.screen}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.container}>
         {/* Header */}
         <XStack alignItems="center" gap="$3" marginBottom="$4">
@@ -377,10 +411,12 @@ export default function CheckoutScreen() {
         <CheckoutStepIndicator currentStep={step} />
 
         {/* Step Content */}
-        <View style={styles.content}>{renderStepContent()}</View>
+        <YStack gap="$4" marginBottom="$4">
+          {renderStepContent()}
+        </YStack>
 
         {/* Summary Card */}
-        <Card borderRadius={16} padding="$3" backgroundColor="#f8fafc" marginBottom="$4">
+        <Card style={styles.summaryCard}>
           <XStack justifyContent="space-between" alignItems="center">
             <YStack>
               <Paragraph color="#64748b" size="$2">
@@ -399,32 +435,16 @@ export default function CheckoutScreen() {
         {/* Navigation Buttons */}
         <XStack gap="$3" paddingBottom="$4">
           {step !== 'shipping' && (
-            <Button
-              flex={1}
-              size="$4"
-              variant="outlined"
-              onPress={previousStep}
-            >
-              Back
-            </Button>
+            <OutlineButton title="Back" onPress={previousStep} />
           )}
           {step !== 'review' ? (
-            <Button
-              flex={1}
-              size="$4"
-              onPress={handleNext}
-            >
-              Continue
-            </Button>
+            <GlowButton title="Continue" onPress={handleNext} />
           ) : (
-            <Button
-              flex={1}
-              size="$4"
+            <GlowButton
+              title={checkoutMutation.isPending ? 'Placing order...' : 'Place Order'}
               onPress={handlePlaceOrder}
               disabled={checkoutMutation.isPending}
-            >
-              {checkoutMutation.isPending ? 'Placing order...' : 'Place Order'}
-            </Button>
+            />
           )}
         </XStack>
       </ScrollView>
@@ -433,23 +453,63 @@ export default function CheckoutScreen() {
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#f5f5f7',
+  },
   container: {
-    padding: 16,
-    paddingBottom: 32,
+    paddingHorizontal: 20,
+    paddingBottom: 40,
   },
   title: {
     fontSize: 24,
     fontWeight: '700',
     color: '#0f172a',
   },
-  content: {
-    gap: 16,
-    marginBottom: 24,
+  stepHeader: {
+    gap: 4,
+  },
+  stepTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  stepSubtitle: {
+    fontSize: 14,
+    color: '#64748b',
+  },
+  sectionCard: {
+    borderRadius: 24,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#fff',
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.04,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
   },
   paymentLabel: {
     fontSize: 16,
     fontWeight: '600',
     color: '#0f172a',
+  },
+  paymentDescription: {
+    fontSize: 13,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  paymentMethodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    borderRadius: 14,
+  },
+  paymentMethodRowActive: {
+    backgroundColor: '#f0f9ff',
   },
   radio: {
     width: 20,
@@ -469,15 +529,10 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: '#0ea5e9',
   },
-  notesInput: {
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 14,
-    color: '#0f172a',
-    fontFamily: 'System',
-    textAlignVertical: 'top',
+  errorText: {
+    marginTop: 8,
+    color: '#dc2626',
+    fontSize: 13,
   },
   reviewLabel: {
     fontSize: 14,
@@ -489,6 +544,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0f172a',
   },
+  reviewBody: {
+    fontSize: 13,
+    color: '#475569',
+    marginTop: 2,
+  },
+  reviewCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#fff',
+    padding: 18,
+    gap: 6,
+  },
   reviewItemName: {
     fontSize: 13,
     fontWeight: '600',
@@ -498,6 +566,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#0f172a',
+  },
+  detailDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#e2e8f0',
+    marginVertical: 8,
   },
   totalLabel: {
     fontSize: 18,
@@ -509,4 +582,114 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0f172a',
   },
+  totalCard: {
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#bae6fd',
+    backgroundColor: '#eff6ff',
+    padding: 18,
+  },
+  grandTotalLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0f172a',
+  },
+  grandTotalValue: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0ea5e9',
+  },
+  summaryCard: {
+    borderRadius: 24,
+    padding: 18,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 16,
+  },
+  glowButton: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#0ea5e9',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  glowButtonText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  outlineButton: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
+  },
+  outlineButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#0f172a',
+  },
 });
+
+type GlowButtonProps = {
+  title: string;
+  onPress: () => void;
+  disabled?: boolean;
+};
+
+const GlowButton = ({ title, onPress, disabled }: GlowButtonProps) => {
+  const [hovered, setHovered] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  const active = hovered || pressed;
+  return (
+    <Pressable
+      style={[
+        styles.glowButton,
+        {
+          backgroundColor: active ? '#0ea5e9' : '#fff',
+          borderColor: '#cbd5e1',
+          opacity: disabled ? 0.5 : 1,
+        },
+      ]}
+      disabled={disabled}
+      onPress={onPress}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+    >
+      <Text
+        style={[
+          styles.glowButtonText,
+          { color: active ? '#fff' : '#0f172a' },
+        ]}
+      >
+        {title}
+      </Text>
+    </Pressable>
+  );
+};
+
+const OutlineButton = ({ title, onPress }: { title: string; onPress: () => void }) => {
+  const [pressed, setPressed] = useState(false);
+  return (
+    <Pressable
+      style={[styles.outlineButton, { opacity: pressed ? 0.8 : 1 }]}
+      onPress={onPress}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+    >
+      <Text style={styles.outlineButtonText}>{title}</Text>
+    </Pressable>
+  );
+};

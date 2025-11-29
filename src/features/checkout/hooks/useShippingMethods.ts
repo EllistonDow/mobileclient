@@ -9,7 +9,12 @@ type UseShippingMethodsParams = {
 };
 
 const serializeItemsKey = (items: CartLine[]) =>
-  items.map((line) => `${line.product.id ?? line.product.sku}:${line.quantity}`).join('|');
+  items
+    .map((line) => {
+      const selectionKey = JSON.stringify(line.configurableSelections ?? []);
+      return `${line.parentSku ?? line.product.sku ?? line.product.id}:${line.quantity}:${selectionKey}`;
+    })
+    .join('|');
 
 export const useShippingMethods = ({ address, items }: UseShippingMethodsParams) => {
   const signature = serializeItemsKey(items);
@@ -27,6 +32,8 @@ export const useShippingMethods = ({ address, items }: UseShippingMethodsParams)
             price: line.product.price ?? 0,
             currency: line.product.currency,
             image: line.product.image,
+            parentSku: line.parentSku,
+            configurableSelections: line.configurableSelections,
           })),
           shippingAddressId: address?.id,
           shippingAddress: address ?? undefined,
