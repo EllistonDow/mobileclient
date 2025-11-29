@@ -391,34 +391,51 @@ export default function ProductDetailScreen() {
                 </View>
               </View>
             ))}
+            {(displayProduct.sku || displayProduct.in_stock !== undefined) && (
+              <YStack gap="$2">
+                <View style={styles.optionDivider} />
+                {displayProduct.sku ? (
+                  <View style={styles.detailRowCompact}>
+                    <Paragraph color="#64748b" size="$2">SKU</Paragraph>
+                    <Paragraph fontWeight="600" size="$2">{displayProduct.sku}</Paragraph>
+                  </View>
+                ) : null}
+                <View style={styles.detailRowCompact}>
+                  <Paragraph color="#64748b" size="$2">Availability</Paragraph>
+                  <Paragraph
+                    fontWeight="600"
+                    size="$2"
+                    color={displayProduct.in_stock === false ? '#f97316' : '#10b981'}
+                  >
+                    {displayProduct.in_stock === false ? 'Backorder' : 'Ready to ship'}
+                  </Paragraph>
+                </View>
+                <View style={styles.optionDivider} />
+              </YStack>
+            )}
           </View>
         ) : null}
 
-        <Card padding="$4" borderRadius={24} backgroundColor="#0f172a" gap="$4">
-          {/* Quantity and Add to Cart */}
-          <YStack gap="$3">
-            <View style={styles.qtyWrapper}>
-              <Text style={styles.qtyLabel}>Quantity</Text>
-              <View style={styles.qtyControl}>
-                <Pressable
-                  style={[styles.qtyButton, quantity <= MIN_QTY && styles.qtyButtonDisabled]}
-                  onPress={() => changeQuantity(-1)}
-                  disabled={quantity <= MIN_QTY}
-                >
-                  <Text style={styles.qtyButtonText}>−</Text>
-                </Pressable>
-                <Text style={styles.qtyValue}>{quantity}</Text>
-                <Pressable
-                  style={[styles.qtyButton, quantity >= MAX_QTY && styles.qtyButtonDisabled]}
-                  onPress={() => changeQuantity(1)}
-                  disabled={quantity >= MAX_QTY}
-                >
-                  <Text style={styles.qtyButtonText}>+</Text>
-                </Pressable>
-              </View>
+        <Card padding="$2" borderRadius={18} borderWidth={1} borderColor="#e2e8f0" backgroundColor="#fff" gap="$2">
+          <XStack gap="$3" alignItems="center">
+            <View style={styles.qtyControlInline}>
+              <Pressable
+                style={[styles.qtyButton, quantity <= MIN_QTY && styles.qtyButtonDisabled]}
+                onPress={() => changeQuantity(-1)}
+                disabled={quantity <= MIN_QTY}
+              >
+                <Text style={styles.qtyButtonText}>−</Text>
+              </Pressable>
+              <Text style={styles.qtyValue}>{quantity}</Text>
+              <Pressable
+                style={[styles.qtyButton, quantity >= MAX_QTY && styles.qtyButtonDisabled]}
+                onPress={() => changeQuantity(1)}
+                disabled={quantity >= MAX_QTY}
+              >
+                <Text style={styles.qtyButtonText}>+</Text>
+              </Pressable>
             </View>
-
-            <Animated.View style={{ transform: [{ scale: addButtonScale }] }}>
+            <Animated.View style={{ flex: 1, transform: [{ scale: addButtonScale }] }}>
               <Button
                 size="$5"
                 icon={isAddingToCart ? CheckCircle2 : ShoppingBag}
@@ -429,7 +446,7 @@ export default function ProductDetailScreen() {
                 {isAddingToCart ? 'Added to cart!' : 'Add to cart'}
               </Button>
             </Animated.View>
-          </YStack>
+          </XStack>
         </Card>
 
         {/* Service Features */}
@@ -597,14 +614,6 @@ const styles = StyleSheet.create({
   },
   
   // Quantity Control
-  qtyLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#cbd5f5',
-  },
-  qtyWrapper: {
-    gap: 12,
-  },
   qtyControl: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -613,6 +622,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     gap: 16,
+  },
+  qtyControlInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1e293b',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    gap: 12,
   },
   qtyButton: {
     width: 36,
@@ -712,6 +730,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#e2e8f0',
+  },
+  detailRowCompact: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  optionDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#e2e8f0',
+    marginVertical: 4,
+    opacity: 0.7,
   },
   
   // Icon Box
