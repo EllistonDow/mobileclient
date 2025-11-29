@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState, useCallback } from 'react';
+import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, View, Image, Dimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCategories } from '@/src/features/catalog/hooks/useCategories';
@@ -7,165 +7,280 @@ import { sampleCategories } from '@/src/mocks/sampleData';
 import { activeSite } from '@/src/sites/config';
 
 const fallbackImage = 'https://images.unsplash.com/photo-1514996937319-344454492b37?auto=format&fit=crop&w=800&q=80';
+const SCREEN_WIDTH = Dimensions.get('window').width;
 
 export default function HomeScreen() {
   const router = useRouter();
   const { data } = useCategories();
   const insets = useSafeAreaInsets();
+  const [activeCarouselIndex, setActiveCarouselIndex] = useState(0);
   const categories = data?.length ? data : sampleCategories;
-  const grid = useMemo(() => categories.slice(0, 12), [categories]);
+  
+  const carouselItems = useMemo(() => categories.slice(0, 5), [categories]);
+  const gridItems = useMemo(() => categories.slice(5, 12), [categories]);
+
+  const handleCarouselScroll = useCallback((event: any) => {
+    const slide = Math.round(event.nativeEvent.contentOffset.x / (SCREEN_WIDTH - 40));
+    setActiveCarouselIndex(slide);
+  }, []);
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: '#050816' }}
-      contentContainerStyle={{ padding: 20, paddingBottom: Math.max(insets.bottom + 160, 200), gap: 24 }}
+      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 160, 200) }}
+      showsVerticalScrollIndicator={false}
     >
-      <HeroSection />
-      <View style={{ gap: 12 }}>
-        <Text style={styles.sectionEyebrow}>NTCA 分类矩阵</Text>
-        <Text style={styles.sectionTitle}>12 大采购场景</Text>
-        <Text style={styles.sectionSubtitle}>巡展/门店/工作室必须的品类都在这里。</Text>
+      {/* Featured Carousel */}
+      <View style={styles.carouselContainer}>
+        <ScrollView
+          horizontal
+          pagingEnabled
+          scrollEventThrottle={16}
+          onScroll={handleCarouselScroll}
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 20 }}
+        >
+          {carouselItems.map((category, index) => (
+            <Pressable
+              key={category.id}
+              style={styles.carouselSlide}
+              onPress={() => router.push(`/category/${category.id}`)}
+            >
+              <ImageBackground
+                source={{ uri: category.heroImage ?? fallbackImage }}
+                style={styles.carouselImage}
+                imageStyle={{ borderRadius: 20 }}
+              >
+                <View style={styles.carouselOverlay} />
+                <View style={styles.carouselContent}>
+                  <Text style={styles.carouselBadge}>FEATURED</Text>
+                  <Text style={styles.carouselTitle}>{category.name}</Text>
+                </View>
+              </ImageBackground>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {/* Carousel Indicators */}
+        <View style={styles.indicatorContainer}>
+          {carouselItems.map((_, index) => (
+            <View
+              key={index}
+              style={[
+                styles.indicator,
+                index === activeCarouselIndex && styles.indicatorActive,
+              ]}
+            />
+          ))}
+        </View>
       </View>
 
-      <View style={styles.grid}>
-        {grid.map((category) => (
-          <Pressable key={category.id} style={styles.tile} onPress={() => router.push(`/category/${category.id}`)}>
-            <ImageBackground source={{ uri: category.heroImage ?? fallbackImage }} style={styles.tileBg} imageStyle={styles.tileImage}>
-              <View style={styles.tileOverlay} />
-              <View style={styles.tileTextWrap}>
-                <Text style={styles.tileTitle}>{category.name}</Text>
-                {category.description ? (
-                  <Text style={styles.tileDescription} numberOfLines={2}>
-                    {category.description}
+      {/* Promo Cards (Large Images) */}
+      <View style={styles.promoSection}>
+        <Pressable
+          style={styles.promoCardLarge}
+          onPress={() => router.push(`/category/${gridItems[0]?.id || 'needles'}`)}
+        >
+          <ImageBackground
+            source={{ uri: gridItems[0]?.heroImage ?? fallbackImage }}
+            style={styles.promoImage}
+            imageStyle={{ borderRadius: 16 }}
+          >
+            <View style={styles.promoOverlay} />
+            <View style={styles.promoContentLarge}>
+              <Text style={styles.promoTitle}>{gridItems[0]?.name || 'Explore'}</Text>
+            </View>
+          </ImageBackground>
+        </Pressable>
+
+        <View style={styles.promoRow}>
+          {gridItems.slice(1, 3).map((category) => (
+            <Pressable
+              key={category.id}
+              style={styles.promoCardSmall}
+              onPress={() => router.push(`/category/${category.id}`)}
+            >
+              <ImageBackground
+                source={{ uri: category.heroImage ?? fallbackImage }}
+                style={styles.promoImageSmall}
+                imageStyle={{ borderRadius: 12 }}
+              >
+                <View style={styles.promoOverlay} />
+                <View style={styles.promoContentSmall}>
+                  <Text style={styles.promoTitleSmall} numberOfLines={1}>
+                    {category.name}
                   </Text>
-                ) : null}
-              </View>
-            </ImageBackground>
-          </Pressable>
-        ))}
+                </View>
+              </ImageBackground>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      {/* Main Grid */}
+      <View style={styles.gridSection}>
+        <Text style={styles.sectionTitle}>Explore Categories</Text>
+        <View style={styles.grid}>
+          {gridItems.slice(2).map((category) => (
+            <Pressable
+              key={category.id}
+              style={styles.gridTile}
+              onPress={() => router.push(`/category/${category.id}`)}
+            >
+              <ImageBackground
+                source={{ uri: category.heroImage ?? fallbackImage }}
+                style={styles.gridImage}
+                imageStyle={{ borderRadius: 16 }}
+              >
+                <View style={styles.gridOverlay} />
+                <View style={styles.gridContent}>
+                  <Text style={styles.gridTitle}>{category.name}</Text>
+                </View>
+              </ImageBackground>
+            </Pressable>
+          ))}
+        </View>
       </View>
     </ScrollView>
   );
 }
 
-const HeroSection = () => (
-  <ImageBackground
-    source={{ uri: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&w=1600&q=80' }}
-    style={styles.hero}
-    imageStyle={{ borderRadius: 32 }}
-  >
-    <View style={styles.heroOverlay} />
-    <View style={styles.heroContent}>
-      <Text style={styles.heroEyebrow}>{activeSite.name}</Text>
-      <Text style={styles.heroTitle}>北美纹身医疗仓 · 次日补货</Text>
-      <Text style={styles.heroCopy}>
-        直接连通 Magento 2.4.8 库存，12 类 SKU 一键加购。
-      </Text>
-      <View style={styles.heroRow}>
-        <Text style={styles.heroStat}>24h</Text>
-        <Text style={styles.heroStatLabel}>西海岸发货</Text>
-        <View style={styles.heroDivider} />
-        <Text style={styles.heroStat}>500+</Text>
-        <Text style={styles.heroStatLabel}>工作室客户</Text>
-      </View>
-    </View>
-  </ImageBackground>
-);
-
 const styles = StyleSheet.create({
-  hero: {
-    borderRadius: 32,
-    overflow: 'hidden',
-    minHeight: 220,
+  carouselContainer: {
+    gap: 16,
+    marginVertical: 20,
   },
-  heroOverlay: {
+  carouselSlide: {
+    width: SCREEN_WIDTH - 40,
+    height: 320,
+    marginRight: 0,
+  },
+  carouselImage: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  carouselOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(2,6,23,0.45)',
+    backgroundColor: 'rgba(2,6,23,0.35)',
   },
-  heroContent: {
+  carouselContent: {
     padding: 24,
     gap: 8,
   },
-  heroEyebrow: {
-    color: '#bae6fd',
-    textTransform: 'uppercase',
+  carouselBadge: {
+    color: '#0ea5e9',
+    fontSize: 11,
+    fontWeight: '700',
     letterSpacing: 1,
+    textTransform: 'uppercase',
   },
-  heroTitle: {
+  carouselTitle: {
+    color: '#f8fafc',
+    fontSize: 32,
+    fontWeight: '800',
+    lineHeight: 40,
+  },
+  indicatorContainer: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 20,
+    justifyContent: 'center',
+  },
+  indicator: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#334155',
+  },
+  indicatorActive: {
+    backgroundColor: '#0ea5e9',
+    width: 24,
+  },
+
+  promoSection: {
+    gap: 12,
+    paddingHorizontal: 20,
+    marginBottom: 24,
+  },
+  promoCardLarge: {
+    height: 280,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  promoImage: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  promoImageSmall: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  promoOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(2,6,23,0.4)',
+  },
+  promoContentLarge: {
+    padding: 20,
+    gap: 8,
+  },
+  promoContentSmall: {
+    padding: 14,
+  },
+  promoTitle: {
     color: '#f8fafc',
     fontSize: 28,
+    fontWeight: '800',
+  },
+  promoTitleSmall: {
+    color: '#f8fafc',
+    fontSize: 16,
     fontWeight: '700',
   },
-  heroCopy: {
-    color: '#e2e8f0',
-  },
-  heroRow: {
+  promoRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 16,
+    gap: 12,
   },
-  heroStat: {
-    color: '#38bdf8',
-    fontSize: 22,
-    fontWeight: '700',
+  promoCardSmall: {
+    flex: 1,
+    height: 180,
+    borderRadius: 12,
+    overflow: 'hidden',
   },
-  heroStatLabel: {
-    color: '#cbd5f5',
-    fontSize: 12,
-    letterSpacing: 0.5,
-  },
-  heroDivider: {
-    width: 1,
-    height: 20,
-    backgroundColor: 'rgba(255,255,255,0.3)',
-  },
-  sectionEyebrow: {
-    color: '#38bdf8',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
+
+  gridSection: {
+    paddingHorizontal: 20,
+    gap: 16,
   },
   sectionTitle: {
     color: '#f8fafc',
     fontSize: 24,
     fontWeight: '700',
   },
-  sectionSubtitle: {
-    color: '#94a3b8',
-  },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
   },
-  tile: {
+  gridTile: {
     width: '48%',
-    height: 150,
-    borderRadius: 24,
+    height: 180,
+    borderRadius: 16,
     overflow: 'hidden',
   },
-  tileBg: {
+  gridImage: {
     flex: 1,
-  },
-  tileImage: {
-    borderRadius: 24,
-  },
-  tileOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(2,6,23,0.55)',
-  },
-  tileTextWrap: {
-    flex: 1,
-    padding: 14,
     justifyContent: 'flex-end',
   },
-  tileTitle: {
-    color: '#f8fafc',
-    fontSize: 16,
-    fontWeight: '700',
+  gridOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(2,6,23,0.5)',
   },
-  tileDescription: {
-    color: '#cbd5f5',
-    fontSize: 12,
+  gridContent: {
+    padding: 12,
+  },
+  gridTitle: {
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

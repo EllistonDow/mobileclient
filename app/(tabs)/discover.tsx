@@ -7,14 +7,14 @@ import { sampleCategories } from '@/src/mocks/sampleData';
 
 const stories = [
   {
-    title: '巡展幕后 · Montreal leg',
-    description: '直播补货、展位布置、设备调试全记录。',
+    title: 'Tour behind the scenes - Montreal',
+    description: 'Live restock, booth build, and device prep in one recap.',
     media:
       'https://images.unsplash.com/photo-1500534314209-a25ddb2bd429?auto=format&fit=crop&w=1600&q=80',
   },
   {
-    title: 'Pigments Lab 色彩实验',
-    description: 'Magnum 旋转针配合限定色的走针表现。',
+    title: 'Pigments Lab color experiments',
+    description: 'Magnum rotary performance paired with limited palettes.',
     media:
       'https://images.unsplash.com/photo-1500534314209-d1a77ae0f227?auto=format&fit=crop&w=1600&q=80',
   },
@@ -40,19 +40,19 @@ export default function DiscoverScreen() {
             <Text style={styles.storyDescription}>{story.description}</Text>
             <Pressable style={styles.storyButton}>
               <Play size={16} color="#030712" />
-              <Text style={styles.storyButtonText}>即将上线</Text>
+              <Text style={styles.storyButtonText}>Coming soon</Text>
             </Pressable>
           </View>
         </ImageBackground>
       ))}
 
       <View style={{ gap: 6 }}>
-        <Text style={styles.sectionEyebrow}>精选分类</Text>
-        <Text style={styles.sectionTitle}>深入 {heroCategory.name}</Text>
+        <Text style={styles.sectionEyebrow}>Featured category</Text>
+        <Text style={styles.sectionTitle}>Explore {heroCategory.name}</Text>
         <Text style={styles.sectionCopy}>{heroCategory.description}</Text>
         <Pressable style={styles.linkButton} onPress={() => router.push(`/category/${heroCategory.id}`)}>
           <ShoppingBag size={16} color="#38bdf8" />
-          <Text style={styles.linkButtonText}>查看分类</Text>
+          <Text style={styles.linkButtonText}>View category</Text>
         </Pressable>
       </View>
 

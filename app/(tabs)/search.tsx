@@ -53,7 +53,7 @@ export default function SearchScreen() {
           onSubmitEditing={() => refetch()}
         />
         <Button size="$3" theme="blue" iconAfter={SearchIcon} onPress={() => refetch()} marginVertical={6}>
-          搜索
+          Search
         </Button>
       </XStack>
       <SortChips options={defaultSortOptions} activeIndex={sortIndex} onChange={setSortIndex} />
@@ -83,7 +83,7 @@ export default function SearchScreen() {
             <Card bordered elevate size="$4">
               <Card.Header>
                 <Paragraph color="$gray10">
-                  {value ? '没有匹配的 SKU，请尝试其它关键词。' : '输入关键词开始搜索库存。'}
+                  {value ? 'No matching SKU. Try a different keyword.' : 'Enter a keyword to search the catalog.'}
                 </Paragraph>
               </Card.Header>
             </Card>

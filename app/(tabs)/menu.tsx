@@ -27,13 +27,13 @@ export default function MenuScreen() {
       contentContainerStyle={{ padding: 20, paddingBottom: 180, gap: 20 }}
     >
       <View>
-        <Text style={styles.heading}>全目录</Text>
-        <Text style={styles.subheading}>实时同步 Magento 2.4.8 分类树。</Text>
+        <Text style={styles.heading}>Full catalog</Text>
+        <Text style={styles.subheading}>Live Magento 2.4.8 category tree.</Text>
         <View style={styles.searchInputWrap}>
           <TextInput
             value={filter}
             onChangeText={setFilter}
-            placeholder="按分类关键词过滤"
+            placeholder="Filter by keyword"
             placeholderTextColor="#94a3b8"
             style={styles.searchInput}
           />
@@ -42,7 +42,7 @@ export default function MenuScreen() {
 
       {isLoading ? (
         <View style={styles.loadingCard}>
-          <Text style={styles.loadingText}>同步 Magento 分类中…</Text>
+          <Text style={styles.loadingText}>Syncing Magento categories...</Text>
         </View>
       ) : null}
 

@@ -6,6 +6,6 @@ export type SortOption = {
 
 export const defaultSortOptions: SortOption[] = [
   { label: 'Featured' },
-  { label: 'Price ↑', field: 'price', direction: 'ASC' },
-  { label: 'Price ↓', field: 'price', direction: 'DESC' },
+  { label: 'Price low to high', field: 'price', direction: 'ASC' },
+  { label: 'Price high to low', field: 'price', direction: 'DESC' },
 ];

@@ -98,7 +98,7 @@ export default function CategoryScreen() {
   if (isLoading) {
     return (
       <YStack flex={1} alignItems="center" justifyContent="center">
-        <Paragraph>Loading category…</Paragraph>
+        <Paragraph>Loading category...</Paragraph>
       </YStack>
     );
   }
@@ -108,7 +108,7 @@ export default function CategoryScreen() {
       <YStack flex={1} alignItems="center" justifyContent="center" padding={32} gap="$4">
         <Paragraph fontWeight="700">Category unavailable</Paragraph>
         <Paragraph color="$gray10" textAlign="center">
-          We couldn’t find a category for that link. Browse the catalog to continue.
+          We couldn't find a category for that link. Browse the catalog to continue.
         </Paragraph>
         <Button onPress={() => router.push('/(tabs)/menu' as never)}>Back to shop</Button>
       </YStack>
@@ -180,7 +180,7 @@ export default function CategoryScreen() {
             disabled={productQuery.isFetchingNextPage}
             theme="blue"
           >
-            {productQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+            {productQuery.isFetchingNextPage ? 'Loading...' : 'Load more'}
           </Button>
         ) : null}
 
@@ -188,7 +188,7 @@ export default function CategoryScreen() {
           <Card bordered borderRadius={24} padding="$4">
             <Paragraph fontWeight="700">No subcategories</Paragraph>
             <Paragraph color="$gray10" marginTop="$2">
-              This category doesn’t provide nested menus. Use the featured products above to continue browsing.
+              This category doesn't provide nested menus. Use the featured products above to continue browsing.
             </Paragraph>
           </Card>
         )}

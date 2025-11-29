@@ -1,5 +1,5 @@
 import express, { Request, Response, NextFunction } from 'express';
-import fetch from 'node-fetch';
+import fetch, { RequestInit } from 'node-fetch';
 import dotenv from 'dotenv';
 import morgan from 'morgan';
 import OAuth from 'oauth-1.0a';
@@ -47,6 +47,55 @@ type CategoryNode = {
   children?: CategoryNode[];
 };
 
+type DemoOrderLine = {
+  productId: string;
+  sku?: string;
+  name: string;
+  quantity: number;
+  price: number;
+  currency: string;
+  image?: string;
+};
+
+type DemoCustomer = {
+  id?: number;
+  email?: string;
+  name?: string;
+};
+
+type DemoOrder = {
+  id: string;
+  status: 'processing' | 'fulfilled';
+  created_at: string;
+  total: number;
+  currency: string;
+  lines: DemoOrderLine[];
+  customer?: DemoCustomer;
+  tracking_number: string;
+  tracking_status: string;
+};
+
+const demoOrders: DemoOrder[] = [];
+
+type MagentoCustomer = {
+  id?: number;
+  email?: string;
+  firstname?: string;
+  lastname?: string;
+  addresses?: any[];
+};
+
+const magentoBaseUrl = process.env.MAGENTO_BASE_URL;
+const magentoConsumerKey = process.env.MAGENTO_CONSUMER_KEY;
+const magentoConsumerSecret = process.env.MAGENTO_CONSUMER_SECRET;
+const magentoAccessToken = process.env.MAGENTO_ACCESS_TOKEN;
+const magentoAccessTokenSecret = process.env.MAGENTO_ACCESS_TOKEN_SECRET;
+
+const defaultCarrierCode = process.env.MAGENTO_DEFAULT_CARRIER_CODE ?? 'flatrate';
+const defaultMethodCode = process.env.MAGENTO_DEFAULT_METHOD_CODE ?? 'flatrate';
+const defaultPaymentMethod = process.env.MAGENTO_PAYMENT_METHOD ?? 'checkmo';
+const useDemoOrders = process.env.MAGENTO_USE_DEMO_ORDERS === 'true' || !magentoBaseUrl;
+
 const mockTrackingResponse = {
   tracking_number: 'MOCK123456789',
   status_code: 'IN_TRANSIT',
@@ -64,6 +113,20 @@ const mockTrackingResponse = {
       country: 'US',
     },
   ],
+};
+
+const generateOrderId = () => `NT-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 999)
+  .toString()
+  .padStart(3, '0')}`;
+
+const generateTrackingNumber = () => `TRK${Math.floor(Math.random() * 10_000_000_000)
+  .toString()
+  .padStart(10, '0')}`;
+
+const getBearerToken = (req: Request) => {
+  const authHeader = req.headers.authorization ?? '';
+  const [, token] = authHeader.split(' ');
+  return token;
 };
 
 const attributeOptionCache = new Map<string, { map: Map<number, string>; code?: string }>();
@@ -172,11 +235,302 @@ const respondError = (res: Response, status: number, message: string, meta?: unk
   return res.status(status).json({ error: message, ...extra });
 };
 
-const magentoBaseUrl = process.env.MAGENTO_BASE_URL;
-const magentoConsumerKey = process.env.MAGENTO_CONSUMER_KEY;
-const magentoConsumerSecret = process.env.MAGENTO_CONSUMER_SECRET;
-const magentoAccessToken = process.env.MAGENTO_ACCESS_TOKEN;
-const magentoAccessTokenSecret = process.env.MAGENTO_ACCESS_TOKEN_SECRET;
+const normalizeOrderPayload = (payload: any): DemoOrderLine[] => {
+  if (!payload || !Array.isArray(payload.items)) return [];
+  return payload.items
+    .map((item: any) => {
+      const productId = typeof item.productId === 'string' ? item.productId : item.id ?? item.sku;
+      if (!productId) return null;
+      const quantity = Number(item.quantity ?? 0);
+      const price = Number(item.price ?? 0);
+      if (!Number.isFinite(quantity) || quantity <= 0) return null;
+      if (!Number.isFinite(price) || price < 0) return null;
+      return {
+        productId,
+        sku: typeof item.sku === 'string' ? item.sku : undefined,
+        name: String(item.name ?? 'Untitled Product'),
+        quantity,
+        price,
+        currency: typeof item.currency === 'string' ? item.currency : 'CAD',
+        image: typeof item.image === 'string' ? item.image : undefined,
+      } satisfies DemoOrderLine;
+    })
+    .filter((line: DemoOrderLine | null): line is DemoOrderLine => Boolean(line));
+};
+
+const serializeOrder = (order: DemoOrder) => ({
+  ...order,
+  items: order.lines.map((line, index) => ({
+    id: `${order.id}-${line.productId}-${index}`,
+    sku: line.sku,
+    name: line.name,
+    quantity: line.quantity,
+    price: line.price,
+    currency: line.currency,
+    image: line.image,
+  })),
+  tracking_number: order.tracking_number,
+  tracking_status: order.tracking_status,
+});
+
+const ensureStreetArray = (street?: string[] | string) => {
+  if (Array.isArray(street) && street.length) {
+    return street;
+  }
+  if (typeof street === 'string' && street.trim().length) {
+    return [street];
+  }
+  return ['Address line 1'];
+};
+
+const formatAddressForMagento = (address: any, customer: any) => {
+  const regionObject = typeof address?.region === 'object' ? address.region : undefined;
+  return {
+    region: typeof address?.region === 'string' ? address.region : regionObject?.region,
+    region_id: regionObject?.region_id,
+    region_code: regionObject?.region_code,
+    country_id: address?.country_id ?? 'CA',
+    street: ensureStreetArray(address?.street),
+    postcode: address?.postcode ?? '000000',
+    city: address?.city ?? 'Calgary',
+    firstname: address?.firstname ?? customer?.firstname ?? 'Studio',
+    lastname: address?.lastname ?? customer?.lastname ?? 'Team',
+    telephone: address?.telephone ?? '0000000000',
+    email: customer?.email,
+    same_as_billing: 0,
+  };
+};
+
+const listCartItems = async (token: string) => {
+  const items = await magentoCustomerRequest('/carts/mine/items', token);
+  return Array.isArray(items) ? items : [];
+};
+
+const deleteCartItem = async (token: string, itemId: number | string) =>
+  magentoCustomerRequest(`/carts/mine/items/${encodeURIComponent(String(itemId))}`, token, {
+    method: 'DELETE',
+  });
+
+const syncCartItems = async (token: string, lines: DemoOrderLine[]) => {
+  const quoteId = await createCustomerCart(token);
+  const existing = await listCartItems(token);
+  await Promise.all(
+    existing.map((item: any) => deleteCartItem(token, item?.item_id ?? item?.itemId ?? item?.id ?? '')),
+  );
+  for (const line of lines) {
+    await addItemToCart(token, quoteId, line);
+  }
+  return quoteId;
+};
+
+const clearCouponFromCart = async (token: string) =>
+  magentoCustomerRequest('/carts/mine/coupons', token, { method: 'DELETE' }).catch(() => undefined);
+
+const applyCouponToCart = async (token: string, code?: string) => {
+  if (!code) return;
+  await magentoCustomerRequest(`/carts/mine/coupons/${encodeURIComponent(code)}`, token, {
+    method: 'PUT',
+  });
+};
+
+const resolveCustomerAddress = (
+  customer: MagentoCustomer,
+  options: { addressId?: number; address?: Record<string, unknown> },
+) => {
+  const addresses = Array.isArray(customer?.addresses) ? customer.addresses : [];
+  if (options.addressId) {
+    const match = addresses.find((addr: any) => Number(addr?.id) === Number(options.addressId));
+    if (match) return match;
+  }
+  if (options.address) {
+    return options.address;
+  }
+  const defaults = addresses.find((addr: any) => addr?.default_shipping) ?? addresses[0];
+  return defaults;
+};
+
+const magentoCustomerRequest = async (path: string, token: string, init?: RequestInit) => {
+  if (!magentoBaseUrl) {
+    throw new Error('Magento base URL missing');
+  }
+  const response = await fetch(`${magentoBaseUrl}/rest/V1${path}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+  const text = await response.text();
+  let data: any = undefined;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+  if (!response.ok) {
+    throw new Error(typeof data === 'string' ? data : JSON.stringify(data));
+  }
+  return data as MagentoCustomer;
+};
+
+const createCustomerCart = async (token: string): Promise<number | string> =>
+  magentoCustomerRequest('/carts/mine', token, { method: 'POST' }) as Promise<number | string>;
+
+const addItemToCart = async (token: string, quoteId: number | string, line: DemoOrderLine) => {
+  const sku = line.sku ?? line.productId;
+  if (!sku) {
+    throw new Error('Item SKU missing');
+  }
+  await magentoCustomerRequest('/carts/mine/items', token, {
+    method: 'POST',
+    body: JSON.stringify({
+      cartItem: {
+        quote_id: quoteId,
+        sku,
+        qty: line.quantity,
+      },
+    }),
+  });
+};
+
+const setShippingInformation = async (
+  token: string,
+  shippingAddress: Record<string, unknown>,
+  billingAddress: Record<string, unknown>,
+  method?: { carrierCode?: string; methodCode?: string },
+) => {
+  const carrier = method?.carrierCode ?? defaultCarrierCode;
+  const methodCode = method?.methodCode ?? defaultMethodCode;
+  await magentoCustomerRequest('/carts/mine/shipping-information', token, {
+    method: 'POST',
+    body: JSON.stringify({
+      addressInformation: {
+        shipping_address: shippingAddress,
+        billing_address: billingAddress,
+        shipping_carrier_code: carrier,
+        shipping_method_code: methodCode,
+      },
+    }),
+  });
+};
+
+const placeMagentoOrder = async (
+  token: string,
+  billingAddress: Record<string, unknown>,
+  payment?: { method?: string },
+): Promise<number | string> =>
+  magentoCustomerRequest('/carts/mine/payment-information', token, {
+    method: 'POST',
+    body: JSON.stringify({
+      paymentMethod: { method: payment?.method ?? defaultPaymentMethod },
+      billing_address: billingAddress,
+    }),
+  }) as Promise<number | string>;
+
+const fetchOrderTracking = async (order: any) => {
+  const entityId = order?.entity_id;
+  if (!entityId) return undefined;
+  try {
+    const params = new URLSearchParams();
+    params.append('searchCriteria[filterGroups][0][filters][0][field]', 'order_id');
+    params.append('searchCriteria[filterGroups][0][filters][0][value]', String(entityId));
+    params.append('searchCriteria[filterGroups][0][filters][0][conditionType]', 'eq');
+    const payload = await callMagento('/shipments', params);
+    const shipments: any[] = Array.isArray(payload?.items) ? payload.items : [];
+    for (const shipment of shipments) {
+      const tracks: any[] = Array.isArray(shipment?.tracks) ? shipment.tracks : [];
+      if (tracks.length) {
+        return tracks[0];
+      }
+    }
+  } catch (error) {
+    console.warn('[magento] shipment fetch failed', error);
+  }
+  return undefined;
+};
+
+const mapMagentoOrder = async (order: any): Promise<DemoOrder> => {
+  const track = await fetchOrderTracking(order);
+  return {
+    id: order?.increment_id ?? order?.entity_id?.toString() ?? generateOrderId(),
+    status: order?.status ?? 'processing',
+    created_at: order?.created_at ?? new Date().toISOString(),
+    total: Number(order?.base_grand_total ?? order?.grand_total ?? 0),
+    currency: order?.order_currency_code ?? order?.base_currency_code ?? 'CAD',
+    lines: Array.isArray(order?.items)
+      ? order.items.map((item: any) => ({
+          productId: item?.item_id?.toString() ?? item?.sku ?? Math.random().toString(36).slice(2),
+          sku: item?.sku,
+          name: item?.name ?? 'SKU',
+          quantity: Number(item?.qty_ordered ?? item?.qty ?? 0),
+          price: Number(item?.base_price ?? item?.price ?? 0),
+          currency: order?.order_currency_code ?? 'CAD',
+          image: item?.extension_attributes?.product_image,
+        }))
+      : [],
+    customer: {
+      email: order?.customer_email,
+      name: order?.billing_address?.firstname
+        ? `${order.billing_address.firstname} ${order.billing_address.lastname ?? ''}`.trim()
+        : undefined,
+    },
+    tracking_number:
+      track?.track_number ?? order?.extension_attributes?.shipping_assignments?.[0]?.shipping?.tracks?.[0]?.track_number,
+    tracking_status: track?.title ?? track?.carrier_code ?? order?.status ?? 'processing',
+  };
+};
+
+const fetchMagentoOrderDetail = async (identifier: string | number) => {
+  try {
+    return await callMagento(`/orders/${encodeURIComponent(String(identifier))}`);
+  } catch (error) {
+    const params = new URLSearchParams();
+    params.append('searchCriteria[filterGroups][0][filters][0][field]', 'increment_id');
+    params.append('searchCriteria[filterGroups][0][filters][0][value]', String(identifier));
+    params.append('searchCriteria[filterGroups][0][filters][0][conditionType]', 'eq');
+    const payload = await callMagento('/orders', params);
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    if (!items.length) {
+      throw error;
+    }
+    return items[0];
+  }
+};
+
+const fetchCustomerOrders = async (customerId: number) => {
+  const params = new URLSearchParams();
+  params.append('searchCriteria[filterGroups][0][filters][0][field]', 'customer_id');
+  params.append('searchCriteria[filterGroups][0][filters][0][value]', String(customerId));
+  params.append('searchCriteria[filterGroups][0][filters][0][conditionType]', 'eq');
+  params.append('searchCriteria[sortOrders][0][field]', 'created_at');
+  params.append('searchCriteria[sortOrders][0][direction]', 'DESC');
+  params.append('searchCriteria[pageSize]', '10');
+  const payload = await callMagento('/orders', params);
+  const items: any[] = Array.isArray(payload?.items) ? payload.items : [];
+  const normalized = await Promise.all(items.map((order) => mapMagentoOrder(order)));
+  return normalized;
+};
+
+const getCustomerFromToken = async (token: string): Promise<MagentoCustomer> => {
+  if (!magentoBaseUrl) {
+    throw new Error('Magento base URL missing');
+  }
+  const response = await fetch(`${magentoBaseUrl}/rest/V1/customers/me`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+  });
+  const raw = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof raw === 'string' ? raw : JSON.stringify(raw));
+  }
+  return raw as MagentoCustomer;
+};
 
 const magentoOAuth =
   magentoConsumerKey && magentoConsumerSecret && magentoAccessToken && magentoAccessTokenSecret
@@ -301,24 +655,161 @@ app.get('/auth/profile', async (req: Request, res: Response) => {
   if (!token) {
     return respondError(res, 401, 'Missing bearer token');
   }
+  try {
+    const customer: any = await getCustomerFromToken(token);
+    return res.json({ customer });
+  } catch (error) {
+    console.error('[auth] profile failed', error);
+    return respondError(res, 502, 'Profile failed', error);
+  }
+});
+
+app.get('/account/addresses', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization ?? '';
+  const [, token] = authHeader.split(' ');
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  try {
+    const customer: any = await getCustomerFromToken(token);
+    return res.json({ addresses: customer.addresses ?? [] });
+  } catch (error) {
+    console.error('[account] addresses failed', error);
+    return respondError(res, 502, 'Addresses fetch failed', error);
+  }
+});
+
+app.get('/account/orders', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization ?? '';
+  const [, token] = authHeader.split(' ');
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  try {
+    const customer: any = await getCustomerFromToken(token);
+    const params = new URLSearchParams();
+    params.append('searchCriteria[filterGroups][0][filters][0][field]', 'customer_id');
+    params.append('searchCriteria[filterGroups][0][filters][0][value]', String(customer.id));
+    params.append('searchCriteria[filterGroups][0][filters][0][conditionType]', 'eq');
+    params.append('searchCriteria[sortOrders][0][field]', 'created_at');
+    params.append('searchCriteria[sortOrders][0][direction]', 'DESC');
+    params.append('searchCriteria[pageSize]', '5');
+    const payload = await callMagento('/orders', params);
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const orders = items.map((order: any) => ({
+      id: order.increment_id ?? order.entity_id?.toString() ?? '',
+      status: order.status,
+      created_at: order.created_at,
+      total: order.base_grand_total ?? order.grand_total,
+      currency: order.order_currency_code ?? order.base_currency_code,
+      shipping_name: order.billing_address?.firstname
+        ? `${order.billing_address.firstname} ${order.billing_address.lastname ?? ''}`.trim()
+        : customer.firstname,
+    }));
+    return res.json({ orders });
+  } catch (error) {
+    console.error('[account] orders failed', error);
+    return respondError(res, 502, 'Orders fetch failed', error);
+  }
+});
+
+app.get('/account/orders/:id', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization ?? '';
+  const [, token] = authHeader.split(' ');
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
   if (!magentoBaseUrl) {
     return respondError(res, 500, 'Magento base URL missing');
   }
   try {
-    const response = await fetch(`${magentoBaseUrl}/rest/V1/customers/me`, {
+    const customer: any = await getCustomerFromToken(token);
+    const orderId = req.params.id;
+    const response = await fetch(`${magentoBaseUrl}/rest/V1/orders/${encodeURIComponent(orderId)}`, {
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
     });
+    const data: any = await response.json();
+    if (!response.ok) {
+      return respondError(res, response.status, 'Order detail failed', data);
+    }
+    if (data?.customer_id && Number(data.customer_id) !== Number(customer.id)) {
+      return respondError(res, 403, 'Order does not belong to customer');
+    }
+    return res.json({ order: data });
+  } catch (error) {
+    console.error('[account] order detail failed', error);
+    return respondError(res, 502, 'Order detail failed', error);
+  }
+});
+
+app.put('/account/addresses/:id', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization ?? '';
+  const [, token] = authHeader.split(' ');
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  if (!magentoBaseUrl) {
+    return respondError(res, 500, 'Magento base URL missing');
+  }
+  const addressId = req.params.id;
+  try {
+    const response = await fetch(`${magentoBaseUrl}/rest/V1/customers/addresses/${encodeURIComponent(addressId)}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(req.body ?? {}),
+    });
     const data = await response.json();
     if (!response.ok) {
-      return respondError(res, response.status, 'Profile fetch failed', data);
+      return respondError(res, response.status, 'Update address failed', data);
     }
-    return res.json({ customer: data });
+    return res.json({ address: data });
   } catch (error) {
-    console.error('[auth] profile failed', error);
-    return respondError(res, 502, 'Profile failed', error);
+    console.error('[account] update address failed', error);
+    return respondError(res, 502, 'Update address failed', error);
+  }
+});
+
+app.post('/account/password', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization ?? '';
+  const [, token] = authHeader.split(' ');
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  if (!magentoBaseUrl) {
+    return respondError(res, 500, 'Magento base URL missing');
+  }
+  const { currentPassword, newPassword } = req.body ?? {};
+  if (!currentPassword || !newPassword) {
+    return respondError(res, 400, 'currentPassword and newPassword are required');
+  }
+  try {
+    const customer: any = await getCustomerFromToken(token);
+    const response = await fetch(`${magentoBaseUrl}/rest/V1/customers/password`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        customerId: customer.id,
+        currentPassword,
+        newPassword,
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      return respondError(res, response.status, 'Change password failed', data);
+    }
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('[account] change password failed', error);
+    return respondError(res, 502, 'Change password failed', error);
   }
 });
 
@@ -514,13 +1005,207 @@ app.get('/api/products/:id', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/orders', (_req: Request, res: Response) => {
-  res.json({ data: [] });
+app.post('/checkout/shipping-methods', async (req: Request, res: Response) => {
+  const lines = normalizeOrderPayload(req.body);
+  if (!lines.length) {
+    return respondError(res, 400, 'At least one line item is required');
+  }
+  if (useDemoOrders) {
+    return res.json({
+      methods: [
+        {
+          id: 'demo_flatrate',
+          carrierCode: 'flatrate',
+          methodCode: 'flatrate',
+          carrierTitle: 'Flat Rate',
+          methodTitle: 'Standard',
+          label: 'Standard Shipping (5-7 business days)',
+          amount: 9.99,
+        },
+      ],
+    });
+  }
+  const token = getBearerToken(req);
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  try {
+    const customer = await getCustomerFromToken(token);
+    const shippingOptions =
+      req.body?.shipping ?? {
+        addressId: req.body?.shippingAddressId,
+        address: req.body?.shippingAddress,
+      };
+    const shippingSource = resolveCustomerAddress(customer, shippingOptions);
+    if (!shippingSource) {
+      return respondError(res, 400, 'Shipping address is required');
+    }
+    const shippingAddress = formatAddressForMagento(shippingSource, customer);
+    await syncCartItems(token, lines);
+    const methods = await magentoCustomerRequest('/carts/mine/estimate-shipping-methods', token, {
+      method: 'POST',
+      body: JSON.stringify({ address: shippingAddress }),
+    });
+    const normalized = (Array.isArray(methods) ? methods : []).map((method: any) => ({
+      id: `${method.carrier_code ?? 'carrier'}_${method.method_code ?? 'method'}`,
+      carrierCode: method.carrier_code,
+      methodCode: method.method_code,
+      carrierTitle: method.carrier_title,
+      methodTitle: method.method_title,
+      label:
+        method.method_title && method.carrier_title
+          ? `${method.method_title} • ${method.carrier_title}`
+          : method.method_title ?? method.carrier_title ?? method.method_code,
+      amount: Number(method.amount ?? method.price ?? 0),
+      detail: method.carrier_title,
+      estimatedTransitDays: method.extension_attributes?.transit_day,
+    }));
+    return res.json({ methods: normalized });
+  } catch (error) {
+    console.error('[checkout] shipping methods failed', error);
+    return respondError(res, 502, 'Shipping methods failed', error);
+  }
 });
 
-app.listen(PORT, () => {
-  console.log(`Proxy server listening on http://localhost:${PORT}`);
+app.get('/api/orders', async (req: Request, res: Response) => {
+  if (useDemoOrders) {
+    const token = getBearerToken(req);
+    if (!token) {
+      return res.json({ data: demoOrders.map(serializeOrder) });
+    }
+    try {
+      const customer = await getCustomerFromToken(token);
+      const email = customer?.email?.toLowerCase();
+      const data = demoOrders
+        .filter((order) => (email ? order.customer?.email?.toLowerCase() === email : true))
+        .map(serializeOrder);
+      return res.json({ data });
+    } catch (error) {
+      console.error('[orders] demo lookup failed', error);
+      return respondError(res, 502, 'Demo orders failed', error);
+    }
+  }
+  const token = getBearerToken(req);
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  try {
+    const customer = await getCustomerFromToken(token);
+    if (!customer?.id) {
+      return respondError(res, 400, 'Customer profile missing id');
+    }
+    const orders = await fetchCustomerOrders(customer.id);
+    res.json({ data: orders.map(serializeOrder) });
+  } catch (error) {
+    console.error('[orders] fetch failed', error);
+    respondError(res, 502, 'Magento orders failed', error);
+  }
 });
+
+app.get('/api/orders/:id', async (req: Request, res: Response) => {
+  if (useDemoOrders) {
+    const order = demoOrders.find((entry) => entry.id === req.params.id);
+    if (!order) {
+      return respondError(res, 404, 'Order not found');
+    }
+    return res.json({ order: serializeOrder(order) });
+  }
+  const token = getBearerToken(req);
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  try {
+    const customer = await getCustomerFromToken(token);
+    const raw = await fetchMagentoOrderDetail(req.params.id);
+    if (!raw) {
+      return respondError(res, 404, 'Order not found');
+    }
+    if (customer?.id && raw?.customer_id && Number(raw.customer_id) !== Number(customer.id)) {
+      return respondError(res, 403, 'Order does not belong to customer');
+    }
+    const normalized = await mapMagentoOrder(raw);
+    return res.json({ order: serializeOrder(normalized) });
+  } catch (error) {
+    console.error('[orders] detail failed', error);
+    return respondError(res, 502, 'Magento order detail failed', error);
+  }
+});
+
+app.post('/api/orders', async (req: Request, res: Response) => {
+  const lines = normalizeOrderPayload(req.body);
+  if (!lines.length) {
+    return respondError(res, 400, 'At least one line item is required');
+  }
+  if (useDemoOrders) {
+    const currency = lines[0]?.currency ?? 'CAD';
+    const total = lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
+    const order: DemoOrder = {
+      id: generateOrderId(),
+      status: 'processing',
+      created_at: new Date().toISOString(),
+      total,
+      currency,
+      lines,
+      customer: req.body?.customer,
+      tracking_number: generateTrackingNumber(),
+      tracking_status: mockTrackingResponse.status_description,
+    };
+    demoOrders.unshift(order);
+    return res.status(201).json({ order: serializeOrder(order) });
+  }
+
+  const token = getBearerToken(req);
+  if (!token) {
+    return respondError(res, 401, 'Missing bearer token');
+  }
+  try {
+    const customer = await getCustomerFromToken(token);
+    const shippingOptions =
+      req.body?.shipping ?? {
+        addressId: req.body?.shippingAddressId,
+        address: req.body?.shippingAddress,
+      };
+    const billingOptions =
+      req.body?.billing ?? {
+        addressId: req.body?.billingAddressId,
+        address: req.body?.billingAddress,
+      };
+    const shippingSource = resolveCustomerAddress(customer, shippingOptions);
+    const billingSource = resolveCustomerAddress(customer, billingOptions) ?? shippingSource;
+    if (!shippingSource) {
+      return respondError(res, 400, 'Shipping address is required');
+    }
+    const shippingAddress = formatAddressForMagento(shippingSource, customer);
+    const billingAddress = formatAddressForMagento(billingSource ?? shippingSource, customer);
+
+    await syncCartItems(token, lines);
+
+    if (req.body?.couponCode) {
+      await clearCouponFromCart(token);
+      await applyCouponToCart(token, String(req.body.couponCode));
+    } else {
+      await clearCouponFromCart(token);
+    }
+
+    await setShippingInformation(token, shippingAddress, billingAddress, req.body?.shippingMethod);
+    const orderIdentifier = await placeMagentoOrder(token, billingAddress, req.body?.paymentMethod);
+    const raw = await fetchMagentoOrderDetail(orderIdentifier);
+    const normalized = await mapMagentoOrder(raw);
+    return res.status(201).json({ order: serializeOrder(normalized) });
+  } catch (error) {
+    console.error('[orders] checkout failed', error);
+    return respondError(res, 502, 'Checkout failed', error);
+  }
+});
+
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(PORT, () => {
+    console.log(`Proxy server listening on http://localhost:${PORT}`);
+  });
+}
+
+export { app };
+export default app;
 declare global {
   namespace Express {
     interface Request {

@@ -3,6 +3,7 @@ export type SiteConfig = {
   name: string;
   proxyUrl: string;
   mediaBaseUrl?: string;
+  signupUrl?: string;
   theme?: {
     primary?: string;
     background?: string;
@@ -23,6 +24,7 @@ const sites: Record<string, SiteConfig> = {
     name: 'Nuclear Tattoo Medical Supply Canada',
     proxyUrl: resolveProxyUrl(),
     mediaBaseUrl: 'https://www.nucleartattooca.com/media',
+    signupUrl: 'https://www.nucleartattooca.com/customer/account/create/',
     theme: {
       primary: '#38bdf8',
       background: '#0f172a',
